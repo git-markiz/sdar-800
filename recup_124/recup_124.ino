@@ -1,17 +1,12 @@
  String Station_ID = "5";
 
-  String ssid = "ALTEL4G-0A6341";
-  String password = "40141647";
+  String ssid = "ssid";
+  String password = "pass";
 
-//String ssid = "Xiaomi_665E";
-//String password = "23232323";
-
-// const char *ssid = "Xiaomi_665E_plus";
-//const char *ssid = "HUAWEI Y7 2019";
 
 String Server = "http://heat-pump.kz/SYSTEM";
 
-String version = "recup_124";
+String version = "rEcup_124";
 String Start_greeting = "Starting Sundue " + version;
 
 
@@ -189,7 +184,8 @@ int Mega_heap  = 0;
 int modeHP_ONstart;
 bool BLE_connect = 0;
 
-
+// настройки для HA -
+#include "ha_config.h"
 
 #include <WiFi.h>
 #include <HTTPClient.h>
@@ -354,6 +350,14 @@ void setup() {
   if (readFile(SD, "/cool_table.txt")) {
   ParseSet(file_to_char);
   }
+  // Загружаем настройки из SD карты (после SD.begin())
+  loadMQTTConfig();
+
+  // === ДОБАВЛЯЕМ ИНИЦИАЛИЗАЦИЮ HA === 
+  if (HA_MQTT_ENABLED) {
+    initWiFi();
+    initMQTT();
+  }
 
 
   modeHP_ONstart = modeHP;
@@ -516,12 +520,38 @@ void loop() {
 
   }
 
+  // === ДОБАВЛЯЕМ ИНТЕГРАЦИЮ HA === 
+  // ==================== MQTT ОБРАБОТКА ====================
+  if (HA_MQTT_ENABLED && wifi) {
+    // 1. ПРОВЕРКА ПОДКЛЮЧЕНИЯ - по таймеру
+    static unsigned long lastMQTTCheck = 0;
+    if (millis() - lastMQTTCheck > 5000) { // Каждые 5 секунд
+      if (!mqttClient.connected()) {
+        reconnectMQTT();
+      }
+      lastMQTTCheck = millis();
 
+      mqttClient.loop(); //  ОБРАБОТКА СООБЩЕНИЙ
+    }   
+    
+    // 2. ОТПРАВКА ДАННЫХ - по таймеру  
+    static unsigned long lastHASend = 0;
+    if (millis() - lastHASend > 30000) { // Каждые 30 секунд
+      sendMQTTData();
 
-  if (millis() - previousMillisPrint >= 10000 ) {  
-    previousMillisPrint = millis();
-        Print_test();                              //  For tests ONLY @@@@@@@@@@@@@@@@@@@@@@@@@@
+      // Обновление управления заслонками 
+      updateDampersControl();
+
+      lastHASend = millis();
+    }
   }
+  // -HA- 
+
+
+  // if (millis() - previousMillisPrint >= 10000 ) {  
+  //   previousMillisPrint = millis();
+  //       Print_test();                              //  For tests ONLY @@@@@@@@@@@@@@@@@@@@@@@@@@
+  // }
 
 //========================================================================================================
 

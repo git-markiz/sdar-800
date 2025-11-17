@@ -1,0 +1,200 @@
+#include "ha_config.h"
+
+// Глобальные переменные для HA
+WiFiClient espClient;
+PubSubClient mqttClient(espClient);
+bool eco_mode = false;
+bool presence_detected = true;
+float eco_air_flow = 300.0;
+bool manual_damper_control = false;
+bool manual_damper_state = false;
+
+void initMQTT() {
+  // Используем настройки из mqttConfig
+  mqttClient.setServer(mqttConfig.server, mqttConfig.port);
+  mqttClient.setCallback(mqttCallback);
+  mqttClient.setBufferSize(2048); // Увеличиваем буфер
+  mqttClient.setSocketTimeout(30); // Таймаут 30 секунд
+  mqttClient.setKeepAlive(60);     // Keepalive 60 секунд
+  
+  reconnectMQTT();
+}
+
+void reconnectMQTT() {
+  if (mqttClient.connected()) {
+    return;
+  }
+  
+  Serial.print("Attempting MQTT connection to ");
+  Serial.print(mqttConfig.server);
+  Serial.print(":");
+  Serial.println(mqttConfig.port);
+  
+  // Увеличиваем таймаут и добавляем keepalive
+  mqttClient.setSocketTimeout(30); // 30 секунд вместо 15
+  mqttClient.setKeepAlive(60);     // 60 секунд keepalive
+
+  if (mqttClient.connect("Sundue_HP", mqttConfig.user, mqttConfig.password)) {
+    Serial.println("connected");
+    
+    // Подписка на топики
+    static bool first_connect = true;
+    if (first_connect) {
+      String base = String(mqttConfig.base_topic);
+      mqttClient.subscribe((base + "set/power").c_str());
+      mqttClient.subscribe((base + "set/mode").c_str());
+      mqttClient.subscribe((base + "set/temperature").c_str());
+      mqttClient.subscribe((base + "set/fan_supply_speed").c_str());
+      mqttClient.subscribe((base + "set/fan_exhaust_speed").c_str());
+      mqttClient.subscribe((base + "set/eco_mode").c_str());
+      mqttClient.subscribe((base + "set/damper_control").c_str());
+ 
+      
+      Serial.println("✅ MQTT subscriptions set");
+      first_connect = false;
+    }
+    
+  } else {
+    Serial.print("failed, rc=");
+    Serial.print(mqttClient.state());
+    Serial.println(" try again");
+  }
+}
+ 
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  String message;
+  for (int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  
+  String topicStr = String(topic);
+  Serial.println("MQTT Received: " + topicStr + " = " + message);
+  
+  if (topicStr.endsWith("set/power")) {
+    SET_ON = (message == "ON");
+    if (SET_ON) Permit_toStart = true;
+    
+  } else if (topicStr.endsWith("set/mode")) {
+    if (message == "heat") modeHP = 1;
+    else if (message == "cool") modeHP = 2;
+    
+  } else if (topicStr.endsWith("set/temperature")) {
+    T_goal = message.toInt();
+    regulator.setpoint = T_goal;
+    
+  } else if (topicStr.endsWith("set/fan_supply_speed")) {
+    fan_pr = getSafeFanSpeed(message.toInt(), eco_mode);
+    
+  } else if (topicStr.endsWith("set/fan_exhaust_speed")) {
+    fan_v = getSafeFanSpeed(message.toInt(), eco_mode);
+    
+  } else if (topicStr.endsWith("set/eco_mode")) {
+    eco_mode = (message == "ON");
+    updateFanSpeeds();
+    
+  } else if (topicStr.endsWith("set/presence")) {
+    presence_detected = (message == "ON");
+    updateFanSpeeds();
+    
+  } else if (topicStr.endsWith("set/eco_air_flow")) {
+    eco_air_flow = constrain(message.toFloat(), 150.0, 500.0);
+    if (eco_mode) updateFanSpeeds();
+    
+  } else if (topicStr.endsWith("set/damper_control")) {
+    if (message == "AUTO") {
+      manual_damper_control = false;
+      Serial.println("Заслонки: АВТОМАТИЧЕСКИЙ режим");
+    } else if (message == "OPEN") {
+      manual_damper_control = true;
+      manual_damper_state = true;
+      Serial.println("Заслонки: РУЧНОЕ открытие");
+    } else if (message == "CLOSED") {
+      manual_damper_control = true;
+      manual_damper_state = false;
+      Serial.println("Заслонки: РУЧНОЕ закрытие");
+    }
+    updateDampersControl();
+  }
+}
+
+void updateDampersControl() {
+  if (manual_damper_control) {
+    // РУЧНОЙ режим - используем команду из HA
+    sR3 = manual_damper_state;
+  }
+  // В автоматическом режиме sR3 управляется основной логикой
+  
+  sendDamperStatus();
+  sendRelaySet(); // Применяем изменения
+}
+
+void sendDamperStatus() {
+  String damper_mode = manual_damper_control ? "MANUAL" : "AUTO";
+  String damper_state = sR3 ? "OPEN" : "CLOSED";
+  String base = String(mqttConfig.base_topic);
+  mqttClient.publish((base + "dampers/state").c_str(), damper_state.c_str());
+  mqttClient.publish((base + "dampers/mode").c_str(), damper_mode.c_str());
+}
+
+void sendMQTTData() {
+  if (!mqttClient.connected()) return;
+  
+  String base = String(mqttConfig.base_topic);
+  // Основные параметры
+  mqttClient.publish((base + "status").c_str(), status.c_str());
+  mqttClient.publish((base + "temperature/current").c_str(), String(st6).c_str());
+  mqttClient.publish((base + "temperature/target").c_str(), String(T_goal).c_str());
+  mqttClient.publish((base + "compressor/speed").c_str(), String(currentHz1).c_str());
+  mqttClient.publish((base + "power").c_str(), SET_ON ? "ON" : "OFF");
+  mqttClient.publish((base + "mode").c_str(), modeHP == 1 ? "heat" : "cool");
+  
+  // Расширенные данные
+  sendTemperatureData();
+  sendFanData();
+  sendDefrostData();
+  sendEEVData();
+  sendDamperStatus();
+}
+
+void sendTemperatureData() {
+  String base = String(mqttConfig.base_topic);
+  mqttClient.publish((base + "temperatures/outdoor").c_str(), String(st0).c_str());
+  mqttClient.publish((base + "temperatures/supply").c_str(), String(st6).c_str());
+  mqttClient.publish((base + "temperatures/exhaust").c_str(), String(st7).c_str());
+  mqttClient.publish((base + "temperatures/evaporator_out").c_str(), String(st2).c_str());
+  mqttClient.publish((base + "temperatures/after_recovery").c_str(), String(st5).c_str());
+  mqttClient.publish((base + "temperatures/before_evaporator").c_str(), String(st3).c_str());
+  mqttClient.publish((base + "temperatures/freon_low").c_str(), String(st4).c_str());
+  mqttClient.publish((base + "temperatures/freon_high").c_str(), String(st8).c_str());
+}
+
+void sendFanData() {
+  String base_topic = String(mqttConfig.base_topic);
+  mqttClient.publish((base_topic + "fans/supply/speed").c_str(), String(fan_pr).c_str());
+  mqttClient.publish((base_topic + "fans/exhaust/speed").c_str(), String(fan_v).c_str());
+  mqttClient.publish((base_topic + "fans/supply/state").c_str(), sR5 ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "fans/exhaust/state").c_str(), sR6 ? "ON" : "OFF");
+  
+  float air_exchange = 800.0 * (fan_pr + fan_v) / 2.0 / 100.0;
+  mqttClient.publish((base_topic + "air_exchange/current").c_str(), String(air_exchange).c_str());
+  mqttClient.publish((base_topic + "air_exchange/eco_setting").c_str(), String(eco_air_flow).c_str());
+}
+
+void sendDefrostData() {
+  String base_topic = String(mqttConfig.base_topic);
+  mqttClient.publish((base_topic + "defrost/active").c_str(), Flag_OttaikaON ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/supply_fan").c_str(), sR5 ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/exhaust_fan").c_str(), sR6 ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/four_way_valve").c_str(), sR4 ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/drain_heater").c_str(), sR8 ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/timer").c_str(), String(cout8).c_str());
+  mqttClient.publish((base_topic + "defrost/exhaust_temp").c_str(), String(st2).c_str());
+}
+
+void sendEEVData() {
+  String base_topic = String(mqttConfig.base_topic);
+  mqttClient.publish((base_topic + "eev/position").c_str(), String(currentERV).c_str());
+  mqttClient.publish((base_topic + "eev/target").c_str(), String(setERV).c_str());
+  mqttClient.publish((base_topic + "eev/mode").c_str(), String(ERV_mode).c_str());
+  mqttClient.publish((base_topic + "eev/overheat").c_str(), String(OverheatData).c_str());
+}

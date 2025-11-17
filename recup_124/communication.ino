@@ -428,14 +428,25 @@ void Send_data_to_server(){
 
         }
 
-        if (payload.indexOf("Update=") > 0) {             //  Check for update
-          Serial.print("Updating to file : "  );
-        
-          upd_file = payload.substring( payload.indexOf("Update=") + 7, payload.indexOf("## ") );
-          Serial.println(upd_file);
-          UpdateSoft();
+        // === БЛОКИРУЕМ АВТО-ОБНОВЛЕНИЯ === #dea918
+        if (payload.indexOf("Update=") > 0) {              //  Check for update
+          // Serial.println("⚠️ Обновление обнаружено, но заблокировано (HA интеграция)");
+             Serial.print("Updating to file : "  );
+             upd_file = payload.substring( payload.indexOf("Update=") + 7, payload.indexOf("## ") );
+             Serial.println(upd_file);
+          //   UpdateSoft();
 
-        } 
+          // Логируем попытку обновления
+          // RaportFill("Update blocked: HA integration");
+
+          // Отправляем уведомление в HA
+          if (mqttClient.connected()) {
+            String base = String(mqttConfig.base_topic);
+            mqttClient.publish((base + "system/update_blocked").c_str(), "1");
+          }
+        }
+        // ===================================
+
         if (payload.indexOf("Set=") > 0){
           String Set_str = payload.substring(payload.indexOf("Set=") + 4);
 

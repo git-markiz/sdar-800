@@ -154,7 +154,7 @@ void handleUart2() {
     GParser data(char_array, ';');
     int am = data.split();
 
-        if (data.equals(0, "AnalogData")) {
+    if (data.equals(0, "AnalogData")) {
       flagArduino1 = 1;
 
       AI1 = data.getInt(1);
