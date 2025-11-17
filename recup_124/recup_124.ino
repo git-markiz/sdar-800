@@ -241,7 +241,7 @@ class MyServerCallbacks: public BLEServerCallbacks {
 
 class MyCallbacks: public BLECharacteristicCallbacks {
     void onWrite(BLECharacteristic *pCharacteristic) {
-      std::string rxValue = pCharacteristic->getValue();
+      String rxValue = pCharacteristic->getValue();
 
       if (rxValue.length() > 0)   {
 
@@ -509,7 +509,7 @@ void loop() {
 
         BLE_Data = String(ssid) + " " + String(password);
         BLE_Data.toCharArray(BleString, sizeof(BleString));
-        std::string stringBLE(BleString);
+        String stringBLE(BleString);
         pTxCharacteristic->setValue(stringBLE);
         pTxCharacteristic->notify();
       }
