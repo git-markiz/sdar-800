@@ -137,17 +137,31 @@ void handleUart2() {
 
   while (Serial2.available()) {
     char inChar = (char)Serial2.read();
-  //  Serial.println(inChar);
-    inputUART2 += inChar;
+    
+    // ЗАЩИТА ОТ ПЕРЕПОЛНЕНИЯ
+    if (inputUART2.length() < 500) {  // Максимальный размер буфера
+      inputUART2 += inChar;
+    }
+    
     if (inChar == '\n') {
       stringComplete = true;
     }
   }
 
   if (stringComplete) {
-//Serial.println(inputUART2);   //@@@@@@@@@@@@@@@@2222
+
+    // ОТЛАДОЧНАЯ ИНФОРМАЦИЯ
+    // Serial.printf("[UART2] Received %d bytes\n", inputUART2.length());
+
     stringComplete = false;
     inputUART2.replace("\n", "");
+    
+    // ЗАЩИТА ОТ ПУСТЫХ СТРОК
+    if (inputUART2.length() == 0) {
+      inputUART2 = "";
+      return;
+    }
+    
     int str_len = inputUART2.length() + 1;
     char char_array[str_len];
     inputUART2.toCharArray(char_array, str_len);

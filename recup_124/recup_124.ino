@@ -298,7 +298,8 @@ void deleteFile(fs::FS &fs, const char * path){
 
 void setup() {
   Serial.begin(115200);
-  Serial2.begin(9600);
+  // Serial2.begin(9600);
+  Serial2.begin(9600, SERIAL_8N1, 16, 17);
   inputUART2.reserve(400);
   Serial.println(Start_greeting);
   //WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); //disable brownout detector
