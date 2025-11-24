@@ -375,9 +375,10 @@ void setup() {
   Flag_OttaikaSTOP = 1;
   readArduinoParams();   //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@2
 
-  // regulator.Kp = 0.1;
-  // regulator.Ki = 0.1;
-  // regulator.Kd = 0.1;  
+  // Более мягкие коэффициенты для плавного регулирования
+  regulator.Kp = 0.08;    // было 0.1 - уменьшаем для плавности
+  regulator.Ki = 0.015;   // было 0.1 - значительно уменьшаем интегральную составляющую  
+  regulator.Kd = 0.02;    // было 0.1 - уменьшаем производную
   regulator.setMode(ON_RATE);
   regulator_T6.setMode(ON_RATE);
   regulator_T6.setDirection(NORMAL);
@@ -428,11 +429,47 @@ void loop() {
           counter_Comp1 += 1;
 
           regulator.input = st6;
+
+          // Адаптивные ограничения оборотов по перегреву притока
+          int adaptive_max = F1_max; // обычно 85
+          int adaptive_min = F1_min; // обычно 30
+          
+          float temp_error = st6 - T_goal; // перегрев притока
+          
+          // Сильный перегрев > +3°C - резко ограничиваем
+          if (temp_error > 3.0) {
+              adaptive_max = F1_min + 5;  // макс 35 Гц
+              Serial.println("⚠️ Сильный перегрев! Ограничение 35 Гц");
+          }
+          // Умеренный перегрев +1.5°C до +3°C - плавное снижение
+          else if (temp_error > 1.5) {
+              adaptive_max = F1_min + 15; // макс 45 Гц
+              Serial.println("⚠️ Перегрев! Ограничение 45 Гц");
+          }
+          // Нормальный режим +0.5°C до +1.5°C - стандартные пределы
+          else if (temp_error > 0.5) {
+              adaptive_max = F1_max - 10; // макс 75 Гц
+          }
+          // Недогрев < -2°C - повышаем минимальные обороты
+          else if (temp_error < -2.0) {
+              adaptive_min = 40; // мин 40 Гц для быстрого прогрева
+          }
+          
+          // Применяем адаптивные ограничения к регулятору
+          regulator.setLimits(adaptive_min, adaptive_max);
+
           HZ1 = regulator.getResult();
             if (HZ1 > 100) {
               HZ1 = 100;
             }
 
+          // Плавный останов при достижении температуры (только в режиме нагрева)
+          if (modeHP == 1 && st6 >= T_goal + 0.5 && currentHz1 > F1_min) {
+              // Плавно снижаем до минимальных оборотов вместо резкой остановки
+              HZ1 = max(F1_min, currentHz1 - 2); // плавное снижение на 2 Гц/цикл
+              Serial.println("🎯 Достигнута цель! Плавное снижение оборотов");
+          }
+          
           if (modeHP == 2 && st6 < T_goal && currentHz1 == 0) { 
             HZ1 = 0;
           }  // 
