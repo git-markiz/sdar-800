@@ -29,7 +29,6 @@ void sendDefrostData();
 void sendEEVData();
 void sendDamperStatus();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
-void updateDampersControl();
 int getSafeFanSpeed(int desired_speed, bool is_eco_mode = false);
 void updateFanSpeeds();
 float calculateRequiredAirExchange();

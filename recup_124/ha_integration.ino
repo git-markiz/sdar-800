@@ -101,38 +101,30 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     if (eco_mode) updateFanSpeeds();
     
   } else if (topicStr.endsWith("set/damper_control")) {
-    if (message == "AUTO") {
-      manual_damper_control = false;
-      Serial.println("Заслонки: АВТОМАТИЧЕСКИЙ режим");
-    } else if (message == "OPEN") {
+
+    // manual_damper_control = true - ручной режим (команда из HA)
+    // manual_damper_control = false - автоматический режим (управление системой)
+    // При команде "OPEN" всегда переходим в ручной режим и открываем
+    // При команде "CLOSED" сбрасываем ручной, оставляем системе управлять как ей надо
+
+    if (message == "OPEN") {
       manual_damper_control = true;
       manual_damper_state = true;
-      Serial.println("Заслонки: РУЧНОЕ открытие");
-    } else if (message == "CLOSED") {
-      manual_damper_control = true;
+    } 
+    else if (message == "CLOSED") {
       manual_damper_state = false;
-      Serial.println("Заслонки: РУЧНОЕ закрытие");
+      manual_damper_control = false;
     }
-    updateDampersControl();
+    sendDamperStatus();
   }
-}
-
-void updateDampersControl() {
-  if (manual_damper_control) {
-    // РУЧНОЙ режим - используем команду из HA
-    sR3 = manual_damper_state;
-  }
-  // В автоматическом режиме sR3 управляется основной логикой
-  
-  sendDamperStatus();
-  sendRelaySet(); // Применяем изменения
 }
 
 void sendDamperStatus() {
-  String damper_mode = manual_damper_control ? "MANUAL" : "AUTO";
-  String damper_state = sR3 ? "OPEN" : "CLOSED";
+  bool damper_state = manual_damper_control ? manual_damper_state : sR3;
+  
   String base = String(mqttConfig.base_topic);
-  mqttClient.publish((base + "dampers/state").c_str(), damper_state.c_str());
+  mqttClient.publish((base + "dampers/state").c_str(), damper_state ? "OPEN" : "CLOSED");
+  String damper_mode = manual_damper_control ? "MANUAL" : "SDAR";
   mqttClient.publish((base + "dampers/mode").c_str(), damper_mode.c_str());
 }
 

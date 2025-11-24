@@ -539,10 +539,6 @@ void loop() {
     static unsigned long lastHASend = 0;
     if (millis() - lastHASend > 30000) { // Каждые 30 секунд
       sendMQTTData();
-
-      // Обновление управления заслонками 
-      updateDampersControl();
-
       lastHASend = millis();
     }
   }

@@ -26,12 +26,16 @@ void sendRelaySet() {
   // if (!is_comp2) {
   //   sR9 = 0;
   // }
+
+  // #mqtt подменяем sR3 если ручной режим
+  bool damper_state = manual_damper_control ? manual_damper_state : sR3;
+
   String S;
 
   S = "RelaySet;";
   S = S + String(sR1) + ";";
   S = S + String(sR2) + ";";
-  S = S + String(sR3) + ";";
+  S = S + String(damper_state) + ";";
   S = S + String(sR4) + ";";
   S = S + String(sR5) + ";";
   S = S + String(sR6) + ";";
