@@ -184,9 +184,13 @@ void sendDefrostData() {
 }
 
 void sendEEVData() {
-  String base_topic = String(mqttConfig.base_topic);
-  mqttClient.publish((base_topic + "eev/position").c_str(), String(currentERV).c_str());
-  mqttClient.publish((base_topic + "eev/target").c_str(), String(setERV).c_str());
-  mqttClient.publish((base_topic + "eev/mode").c_str(), String(ERV_mode).c_str());
-  mqttClient.publish((base_topic + "eev/overheat").c_str(), String(OverheatData).c_str());
+    String base_topic = String(mqttConfig.base_topic);
+    mqttClient.publish((base_topic + "eev/position").c_str(), String(currentERV).c_str());
+    mqttClient.publish((base_topic + "eev/target").c_str(), String(setERV).c_str());
+    mqttClient.publish((base_topic + "eev/mode").c_str(), String(ERV_mode).c_str());
+    // mqttClient.publish((base_topic + "eev/overheat").c_str(), String(OverheatData).c_str());
+    
+    // === НОВЫЕ ПАРАМЕТРЫ ДЛЯ PID МОНИТОРИНГА ===
+    mqttClient.publish((base_topic + "eev/superheat").c_str(), String(current_diff).c_str());
+    mqttClient.publish((base_topic + "eev/dERV").c_str(), String(dERV).c_str());
 }

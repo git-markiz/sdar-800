@@ -22,7 +22,7 @@ void local_config () {
   Permit_Ottaika_StartOnTimer = 1;
   Permit_Ottaika_StartOnDeT = 1; 
   T2_onOttaika_max = 32;
-  ERV_mode = 1;     // 1 по таблице, 2 по перегреву   
+  ERV_mode = 2;     // 1 по таблице, 2 по перегреву   
   F1_min = 30;
   F1_max = 85;       //  максимальные обороты  
   com_speed = 5;     //  compressor up?down speed 
@@ -90,8 +90,13 @@ void local_config () {
   voltageMinRPM2 = 0;       //  минимальный вольтаж управляющего вент.2
   voltageMaxRPM2 = 8.0;     //  макс вольтаж управляющего вент.2
 
-
-
+ // === НОВЫЕ НАСТРОЙКИ PID EEV ===
+    target_superheat = 6.0;
+    eev_max_change = 20;
+    eev_min_position = 200; 
+    eev_max_position = 400;
+      
+    flagSETUP = true;
  //    BoilerTRG = 55;
   //   boiler = 0;
 

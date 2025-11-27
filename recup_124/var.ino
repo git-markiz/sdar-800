@@ -193,7 +193,13 @@ void handleUart2() {
           float T = calcTemp(fPL);
           OverheatData = st4 - T;
 
+      } else if (isT2 && isT3) {
+        // Расчет по разности температур воздуха через испаритель
+        OverheatData = st3 - st2;  // st3 - st2 = нагрев воздуха
+        fPL = 0;
       } else {
+        // Резервное значение
+        OverheatData = 5.0;
         fPL = 0;
       }
 
@@ -475,48 +481,38 @@ void workERV() {
 
             //-----------------------------------   ERV Sposob 2
 
-      } else if (ERV_mode == 2) {
-
-
-          if (SET_ON == 0) {
-            setERV = 400;
-
+     } else if (ERV_mode == 2) {   // ПО перегреву - ЗАМЕНЯЕМ на PID
+            if (SET_ON == 0) {
+                setERV = 400;
                 dERV = setERV - currentERV;
-
-                if (dERV != 0  ) {
-
-                sendERV(dERV);
-                delay(2000);
-
-                currentERV = currentERV + dERV;          
+                if (dERV != 0) {
+                    sendERV(dERV);
+                    delay(2000);
+                    currentERV = currentERV + dERV;
                 }
-
-
-          }   else {
-
-            if (currentHz1 > 0) {
-
-              if (OverheatData < (ustavOverheat - 2)) {  // закрываем
-                dERV = -6 ; 
-                if (OverheatData < 1) {dERV = -9;}
-
-              } else if (OverheatData > (ustavOverheat + 2 )) {  // открываем
-                dERV = 6 ;
-
-              } else {
-
-                dERV = 0;
-              }
-            
-                sendERV(dERV);
-                currentERV = currentERV + dERV;
+            } else {
+                if (currentHz1 > 0 && isT2) { 
+                    // === ПИД ПО РАЗНИЦЕ ТЕМПЕРАТУР ===
+                    float current_diff = st2 - st4; // ✅ Tвых - T фреона = показатель перегрева
+                    regulator_EEV.input = current_diff;
+                    int target_ERV = regulator_EEV.getResult();
+                    
+                    int dERV = target_ERV - currentERV;
+                    
+                    if (dERV != 0) {
+                        sendERV(dERV);
+                        currentERV = target_ERV;
+                        
+                        Serial.println("🎛️ EEV по перегреву: (T2-T4)=" + String(current_diff, 1) + 
+                             "°C, target=" + String(target_temp_diff, 1) +
+                             "°C, EEV=" + String(currentERV) +
+                             " (Δ=" + String(dERV) + ")");
+                    }
+                }
+                  // === КОНЕЦ НОВОГО АЛГОРИТМА ===
             }
-
-          }
-
-      }
-
-    co_erv = 0;
+     }
+      co_erv = 0;
 
     } else {
         co_erv += 1;

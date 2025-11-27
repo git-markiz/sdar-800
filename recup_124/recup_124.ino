@@ -40,6 +40,24 @@ int flow_timeout = 10; // задержка датчика протока
 bool TENs;   //  peermit for TEN
 bool dogrevT6;  // Permit T6 from CO
 
+// === НОВЫЕ ПАРАМЕТРЫ PID EEV === 
+float eev_Kp;           // Пропорциональный коэффициент
+float eev_Ki;           // Интегральный коэффициент  
+float eev_Kd;           // Дифференциальный коэффициент
+float target_superheat; // Целевое перегревание (°K)
+int eev_max_change;      // Макс изменение за цикл (шагов)
+
+// === ПЕРЕМЕННЫЕ PID EEV === 
+float eev_integral = 0;
+float eev_prev_error = 0;
+unsigned long eev_prev_time = 0;
+bool eev_initialized = false;
+int eev_min_position = 200;   // Минимальное положение EEV
+int eev_max_position = 400;   // Максимальное положение EEV
+// float target_evaporator_temp = 8.0; // Целевая температура испарителя
+float target_temp_diff = 6.0; // ✅ Целевая разница T3 - T2 = 6°C
+
+
 //===============================  Params EngHARD
 
 bool isT0;  //  наличие датчиков   Если 0 - заблокирован
@@ -204,6 +222,7 @@ bool BLE_connect = 0;
 HTTPClient http;
 GyverPID regulator(0.1, 0.1, 0.1, 1000);
 GyverPID regulator_T6(0.1, 0.1, 0.1, 1000);
+GyverPID regulator_EEV(0.1, 0.1, 0.1, 1000);  // PID для EEV
 
 //==BLE =========================================================
 #include <BLEDevice.h>
@@ -392,7 +411,16 @@ void setup() {
     regulator.setDirection(REVERSE);
   }
   regulator.setpoint = T_goal;                     // сообщаем регуляTору TемпераTуру, коTорую он должен поддерживаTь
-  regulator.setLimits(F1_min, F1_max);  
+  regulator.setLimits(F1_min, F1_max); 
+
+  // === НАСТРОЙКА PID ДЛЯ EEV ===
+
+  regulator_EEV.setpoint = target_temp_diff;
+  regulator_EEV.setDirection(NORMAL); // Инверсное управление
+  regulator_EEV.setLimits(eev_min_position, eev_max_position);
+  regulator_EEV.Kp = 8.0;
+  regulator_EEV.Ki = 0.2;    
+  regulator_EEV.Kd = 1.0;
 
   pinMode(0, INPUT_PULLUP);
 }   //  End of SETUP
