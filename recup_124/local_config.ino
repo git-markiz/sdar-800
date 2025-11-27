@@ -95,6 +95,15 @@ void local_config () {
     eev_max_change = 20;
     eev_min_position = 200; 
     eev_max_position = 400;
+
+    // === НОВЫЕ НАСТРОЙКИ EEV ===
+    KP_target = 6.0;
+    HP_target_high = 48.0;
+    HP_target_low = 42.0;
+    T_freeze = 4.0;
+    KP_danger_low = 3.0;
+    HP_danger_high = 55.0;
+    
       
     flagSETUP = true;
  //    BoilerTRG = 55;

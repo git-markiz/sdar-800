@@ -57,6 +57,14 @@ int eev_max_position = 400;   // Максимальное положение EEV
 // float target_evaporator_temp = 8.0; // Целевая температура испарителя
 float target_temp_diff = 6.0; // ✅ Целевая разница T3 - T2 = 6°C
 
+// === НОВЫЕ ПАРАМЕТРЫ EEV ===
+float KP_target = 6.0;           // Целевой качественный перегрев
+float HP_target_high = 48.0;     // Макс температура конденсатора
+float HP_target_low = 42.0;      // Мин температура конденсатора
+float T_freeze = 4.0;            // Температура замерзания
+float KP_danger_low = 3.0;       // Опасный низкий перегрев
+float HP_danger_high = 55.0;     // Опасная высокая температура
+
 
 //===============================  Params EngHARD
 

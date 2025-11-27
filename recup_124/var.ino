@@ -491,25 +491,82 @@ void workERV() {
                     currentERV = currentERV + dERV;
                 }
             } else {
-                if (currentHz1 > 0 && isT2) { 
-                    // === ПИД ПО РАЗНИЦЕ ТЕМПЕРАТУР ===
-                    float current_diff = st2 - st4; // ✅ Tвых - T фреона = показатель перегрева
-                    regulator_EEV.input = current_diff;
-                    int target_ERV = regulator_EEV.getResult();
-                    
-                    int dERV = target_ERV - currentERV;
-                    
-                    if (dERV != 0) {
-                        sendERV(dERV);
-                        currentERV = target_ERV;
-                        
-                        Serial.println("🎛️ EEV по перегреву: (T2-T4)=" + String(current_diff, 1) + 
-                             "°C, target=" + String(target_temp_diff, 1) +
-                             "°C, EEV=" + String(currentERV) +
-                             " (Δ=" + String(dERV) + ")");
+                if (currentHz1 > 0 ) { 
+                    // === НОВЫЙ АЛГОРИТМ УПРАВЛЕНИЯ EEV ===
+        
+                    // 🔒 ЗАЩИТНЫЕ ПРОВЕРКИ (высший приоритет)
+                    if ( st2 <= T_freeze) {
+                        Serial.println("❄️ EEV: Защита от замерзания! Закрыть 50");
+                        sendERV(50);
+                        currentERV += 50;
+                        co_erv = 0;
+                        return;
                     }
-                }
-                  // === КОНЕЦ НОВОГО АЛГОРИТМА ===
+                    
+                    if ( st8 >= HP_danger_high) {
+                        Serial.println("🔥 EEV: Опасная температура! Закрыть 30");
+                        sendERV(30);
+                        currentERV += 30;
+                        co_erv = 0;
+                        return;
+                    }
+                    
+                    // Расчет качественного перегрева
+                    float KP = 0;
+
+                    KP = st2 - st4;  // T_возд_после - T_фреон_вых
+                    
+                    if (KP <= KP_danger_low) {
+                        Serial.println("⚠️ EEV: Опасный низкий перегрев! Закрыть 20");
+                        sendERV(20);
+                        currentERV += 20;
+                        co_erv = 0;
+                        return;
+                    }
+
+                    // 📊 ОСНОВНОЙ АЛГОРИТМ РЕГУЛИРОВАНИЯ
+                    int eev_correction = 0;
+                    
+                    // Регулирование по перегреву
+                    if (KP > 8.0) {
+                        eev_correction -= 5;  // Слишком большой перегрев - открыть
+                        Serial.println("📈 EEV: Большой перегрев -5");
+                    } else if (KP < 4.0) {
+                        eev_correction += 5;  // Слишком маленький перегрев - закрыть
+                        Serial.println("📉 EEV: Малый перегрев +5");
+                    }
+                    
+                    // Регулирование по температуре конденсатора
+                    
+                    if (st8 > HP_target_high) {
+                        eev_correction += 8;  // Высокая температура - закрыть
+                        Serial.println("🔥 EEV: Высокая T конденсатора +8");
+                    } else if (st8 < HP_target_low) {
+                        eev_correction -= 3;  // Низкая температура - открыть
+                        Serial.println("❄️ EEV: Низкая T конденсатора -3");
+                    }
+                    
+                    
+                    // Применение коррекции
+                    if (eev_correction != 0) {
+                        eev_correction = constrain(eev_correction, -30, 30);
+                        if ( 170 <= (currentERV + eev_correction) <= 430) {
+                          sendERV(eev_correction);
+                          currentERV += eev_correction;
+                        }
+                        // currentERV = constrain(currentERV, 200, 400);
+                        
+                        Serial.println("🎛️ EEV: KP=" + String(KP, 1) + 
+                                    "°C, T_cond=" + String(st8, 1) + 
+                                    "°C, correction=" + String(eev_correction) +
+                                    ", position=" + String(currentERV));
+                    } else {
+                        Serial.println("🎛️ EEV: Стабильно KP=" + String(KP, 1) + 
+                                    "°C, T_cond=" + String(st8, 1) + "°C");
+                    }
+
+
+
             }
      }
       co_erv = 0;
