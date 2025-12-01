@@ -526,34 +526,41 @@ void workERV() {
 
                     // 📊 ОСНОВНОЙ АЛГОРИТМ РЕГУЛИРОВАНИЯ
                     int eev_correction = 0;
-                    
+                                        
                     // Регулирование по перегреву
-                    if (KP > 8.0) {
-                        eev_correction -= 5;  // Слишком большой перегрев - открыть
-                        Serial.println("📈 EEV: Большой перегрев -5");
-                    } else if (KP < 4.0) {
-                        eev_correction += 5;  // Слишком маленький перегрев - закрыть
-                        Serial.println("📉 EEV: Малый перегрев +5");
+                    if (KP > 7.9) {
+                        eev_correction += 5;  // Слишком большой перегрев - закрыть
+                        Serial.println("📈 EEV: Большой перегрев +5");
+                    } else if (KP < 3.5) {  // стабильно <= 4 гр вых - фреон. вых-вх около 9 макс
+                        eev_correction -= 5;  // Слишком маленький перегрев - открыть
+                        Serial.println("📉 EEV: Малый перегрев -5");
                     }
                     
                     // Регулирование по температуре конденсатора
-                    
-                    if (st8 > HP_target_high) {
-                        eev_correction += 8;  // Высокая температура - закрыть
-                        Serial.println("🔥 EEV: Высокая T конденсатора +8");
-                    } else if (st8 < HP_target_low) {
-                        eev_correction -= 3;  // Низкая температура - открыть
-                        Serial.println("❄️ EEV: Низкая T конденсатора -3");
+                    // 🔽 НОВАЯ ЛОГИКА: Компрессор на минимуме и перегрев притока
+                    if (currentHz1 <= F1_min + 1 && st6 > T_goal + 1) {
+                        // Компрессор на минимальных оборотах, температура превышена
+                        // !!! игнор коррекции KP
+                        eev_correction = 1;  // Закрываем EEV для снижения производительности
+                        Serial.println("🎯 EEV: Компрессор на минимуме, превышение температуры! Закрыть 1");
+                    } else {
+                        if (st8 > HP_target_high) {
+                            eev_correction += 8;  // Высокая температура - закрыть
+                            Serial.println("🔥 EEV: Высокая T конденсатора +8");
+                        } else if (st8 < HP_target_low) {
+                            eev_correction -= 3;  // Низкая температура - открыть
+                            Serial.println("❄️ EEV: Низкая T конденсатора -3");
+                        }
                     }
                     
                     
                     // Применение коррекции
                     if (eev_correction != 0) {
                         eev_correction = constrain(eev_correction, -30, 30);
-                        if ( 170 <= (currentERV + eev_correction) <= 430) {
+                        // if ( 170 <= (currentERV + eev_correction) <= 430) {
                           sendERV(eev_correction);
                           currentERV += eev_correction;
-                        }
+                        // }
                         // currentERV = constrain(currentERV, 200, 400);
                         
                         Serial.println("🎛️ EEV: KP=" + String(KP, 1) + 
@@ -565,7 +572,7 @@ void workERV() {
                                     "°C, T_cond=" + String(st8, 1) + "°C");
                     }
 
-
+                }
 
             }
      }

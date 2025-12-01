@@ -59,11 +59,11 @@ float target_temp_diff = 6.0; // ✅ Целевая разница T3 - T2 = 6°
 
 // === НОВЫЕ ПАРАМЕТРЫ EEV ===
 float KP_target = 6.0;           // Целевой качественный перегрев
-float HP_target_high = 48.0;     // Макс температура конденсатора
-float HP_target_low = 42.0;      // Мин температура конденсатора
+float HP_target_high = 42.0;     // 48 Макс температура конденсатора
+float HP_target_low = 39.0;      // 42 Мин температура конденсатора
 float T_freeze = 4.0;            // Температура замерзания
-float KP_danger_low = 3.0;       // Опасный низкий перегрев
-float HP_danger_high = 55.0;     // Опасная высокая температура
+float KP_danger_low = 1.5;       // 3 Опасный низкий перегрев
+float HP_danger_high = 45.0;     // 55 Опасная высокая температура
 
 
 //===============================  Params EngHARD
@@ -472,27 +472,27 @@ void loop() {
           
           float temp_error = st6 - T_goal; // перегрев притока
           
-          // Сильный перегрев > +3°C - резко ограничиваем
-          if (temp_error > 3.0) {
-              adaptive_max = F1_min + 5;  // макс 35 Гц
-              Serial.println("⚠️ Сильный перегрев! Ограничение 35 Гц");
-          }
-          // Умеренный перегрев +1.5°C до +3°C - плавное снижение
-          else if (temp_error > 1.5) {
-              adaptive_max = F1_min + 15; // макс 45 Гц
-              Serial.println("⚠️ Перегрев! Ограничение 45 Гц");
-          }
-          // Нормальный режим +0.5°C до +1.5°C - стандартные пределы
-          else if (temp_error > 0.5) {
-              adaptive_max = F1_max - 10; // макс 75 Гц
-          }
-          // Недогрев < -2°C - повышаем минимальные обороты
-          else if (temp_error < -2.0) {
-              adaptive_min = 40; // мин 40 Гц для быстрого прогрева
-          }
+          // // Сильный перегрев > +3°C - резко ограничиваем
+          // if (temp_error > 3.0) {
+          //     adaptive_max = F1_min + 5;  // макс 35 Гц
+          //     Serial.println("⚠️ Сильный перегрев! Ограничение 35 Гц");
+          // }
+          // // Умеренный перегрев +1.5°C до +3°C - плавное снижение
+          // else if (temp_error > 1.5) {
+          //     adaptive_max = F1_min + 15; // макс 45 Гц
+          //     Serial.println("⚠️ Перегрев! Ограничение 45 Гц");
+          // }
+          // // Нормальный режим +0.5°C до +1.5°C - стандартные пределы
+          // else if (temp_error > 0.5) {
+          //     adaptive_max = F1_max - 10; // макс 75 Гц
+          // }
+          // // Недогрев < -2°C - повышаем минимальные обороты
+          // else if (temp_error < -2.0) {
+          //     adaptive_min = 40; // мин 40 Гц для быстрого прогрева
+          // }
           
-          // Применяем адаптивные ограничения к регулятору
-          regulator.setLimits(adaptive_min, adaptive_max);
+          // // Применяем адаптивные ограничения к регулятору
+          // regulator.setLimits(adaptive_min, adaptive_max);
 
           HZ1 = regulator.getResult();
             if (HZ1 > 100) {
@@ -500,9 +500,9 @@ void loop() {
             }
 
           // Плавный останов при достижении температуры (только в режиме нагрева)
-          if (modeHP == 1 && st6 >= T_goal + 0.5 && currentHz1 > F1_min) {
+          if (modeHP == 1 && st6 >= T_goal + 0.3 && currentHz1 > F1_min) {
               // Плавно снижаем до минимальных оборотов вместо резкой остановки
-              HZ1 = max(F1_min, currentHz1 - 2); // плавное снижение на 2 Гц/цикл
+              HZ1 = max(F1_min, currentHz1 - 1); // плавное снижение на 1 Гц/цикл
               Serial.println("🎯 Достигнута цель! Плавное снижение оборотов");
           }
           
@@ -933,12 +933,12 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
     }
 
 
-    if (cout7 >= Timer_OttaikaSTART * 60 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
-      Serial.println("Запуск оттайки по таймеру");
-      RaportFill  ("Запуск оттайки по таймеру");
-      cout7 = 0;
-      Ottaika_START ();
-    }
+    // if (cout7 >= Timer_OttaikaSTART * 60 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
+    //   Serial.println("Запуск оттайки по таймеру");
+    //   RaportFill  ("Запуск оттайки по таймеру");
+    //   cout7 = 0;
+    //   Ottaika_START ();
+    // }
 //cout7++;  //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@   Only Test
     if (currentHz1 > 0 || !is_comp1) {
       cout7++;

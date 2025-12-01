@@ -414,7 +414,7 @@ void Send_data_to_server(){
         "&status=" + status   ;
         
 
-    Serial.println(to_server_string);
+    // Serial.println(to_server_string);
 
     http.begin(to_server_string);
       int httpCode = http.GET();
@@ -423,21 +423,17 @@ void Send_data_to_server(){
 
           raport = "";
 
-        if (payload.indexOf("one row inserted") > 0) {
-          Serial.println("Data sent OK  "  );
+        // if (payload.indexOf("one row inserted") > 0) {
+        //   Serial.println("Data sent OK  "  );
 
-        }
+        // }
 
         // === БЛОКИРУЕМ АВТО-ОБНОВЛЕНИЯ === #dea918
         if (payload.indexOf("Update=") > 0) {              //  Check for update
-          // Serial.println("⚠️ Обновление обнаружено, но заблокировано (HA интеграция)");
-             Serial.print("Updating to file : "  );
-             upd_file = payload.substring( payload.indexOf("Update=") + 7, payload.indexOf("## ") );
-             Serial.println(upd_file);
+            //  Serial.print("Updating to file : "  );
+            //  upd_file = payload.substring( payload.indexOf("Update=") + 7, payload.indexOf("## ") );
+            //  Serial.println(upd_file);
           //   UpdateSoft();
-
-          // Логируем попытку обновления
-          // RaportFill("Update blocked: HA integration");
 
           // Отправляем уведомление в HA
           if (mqttClient.connected()) {
