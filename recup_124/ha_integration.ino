@@ -47,6 +47,8 @@ void reconnectMQTT() {
       mqttClient.subscribe((base + "set/fan_supply_speed").c_str());
       mqttClient.subscribe((base + "set/fan_exhaust_speed").c_str());
       mqttClient.subscribe((base + "set/eco_mode").c_str());
+      mqttClient.subscribe((base + "set/airflow_percent").c_str());
+      mqttClient.subscribe((base + "set/airflow_diff").c_str());
       mqttClient.subscribe((base + "set/damper_control").c_str());
  
       
@@ -83,23 +85,16 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     regulator.setpoint = T_goal;
     
   } else if (topicStr.endsWith("set/fan_supply_speed")) {
-    fan_pr = getSafeFanSpeed(message.toInt(), eco_mode);
+    
+      fan_pr = constrain(message.toInt(), 0, 100);
     
   } else if (topicStr.endsWith("set/fan_exhaust_speed")) {
-    fan_v = getSafeFanSpeed(message.toInt(), eco_mode);
-    
-  } else if (topicStr.endsWith("set/eco_mode")) {
-    eco_mode = (message == "ON");
-    updateFanSpeeds();
-    
-  } else if (topicStr.endsWith("set/presence")) {
-    presence_detected = (message == "ON");
-    updateFanSpeeds();
-    
-  } else if (topicStr.endsWith("set/eco_air_flow")) {
-    eco_air_flow = constrain(message.toFloat(), 150.0, 500.0);
-    if (eco_mode) updateFanSpeeds();
-    
+
+      fan_v = constrain(message.toInt(), 0, 100);
+      
+  } else if (topicStr.endsWith("set/airflow_percent") || 
+            topicStr.endsWith("set/airflow_diff")) {
+      handleAirflowCommands(topicStr, message);
   } else if (topicStr.endsWith("set/damper_control")) {
 
     // manual_damper_control = true - ручной режим (команда из HA)
@@ -116,6 +111,12 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       manual_damper_control = false;
     }
     sendDamperStatus();
+
+  } else if (topicStr.endsWith("set/airflow_mode") || 
+          topicStr.endsWith("set/airflow_diff") ||
+          topicStr.endsWith("set/custom_supply_speed") ||
+          topicStr.endsWith("set/custom_exhaust_speed")) {
+      handleAirflowCommands(topicStr, message);
   }
 }
 
@@ -142,10 +143,11 @@ void sendMQTTData() {
   
   // Расширенные данные
   sendTemperatureData();
-  sendFanData();
+  
   sendDefrostData();
   sendEEVData();
   sendDamperStatus();
+  sendAirflowData(calculateRealAirflow());
 }
 
 void sendTemperatureData() {
@@ -160,17 +162,6 @@ void sendTemperatureData() {
   mqttClient.publish((base + "temperatures/freon_high").c_str(), String(st8).c_str());
 }
 
-void sendFanData() {
-  String base_topic = String(mqttConfig.base_topic);
-  mqttClient.publish((base_topic + "fans/supply/speed").c_str(), String(fan_pr).c_str());
-  mqttClient.publish((base_topic + "fans/exhaust/speed").c_str(), String(fan_v).c_str());
-  mqttClient.publish((base_topic + "fans/supply/state").c_str(), sR5 ? "ON" : "OFF");
-  mqttClient.publish((base_topic + "fans/exhaust/state").c_str(), sR6 ? "ON" : "OFF");
-  
-  float air_exchange = 800.0 * (fan_pr + fan_v) / 2.0 / 100.0;
-  mqttClient.publish((base_topic + "air_exchange/current").c_str(), String(air_exchange).c_str());
-  mqttClient.publish((base_topic + "air_exchange/eco_setting").c_str(), String(eco_air_flow).c_str());
-}
 
 void sendDefrostData() {
   String base_topic = String(mqttConfig.base_topic);

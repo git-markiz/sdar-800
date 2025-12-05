@@ -29,8 +29,19 @@ void sendDefrostData();
 void sendEEVData();
 void sendDamperStatus();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
-int getSafeFanSpeed(int desired_speed, bool is_eco_mode = false);
-void updateFanSpeeds();
-float calculateRequiredAirExchange();
+
+
+// Глобальные переменные для управления воздухообменом
+extern int airflow_target_percent;  // Целевой процент (0-100%)
+extern int airflow_supply_exhaust_diff;  // Разница между притоком и вытяжкой
+extern bool airflow_auto_balance;  // Автоматическая балансировка
+
+
+// Прототипы функций
+void updateAirflow();
+float calculateRealAirflow();
+void sendAirflowData(float real_flow);
+void handleAirflowCommands(String topicStr, String message);
+int getSafeFanSpeed(int desired_speed);
 
 #endif

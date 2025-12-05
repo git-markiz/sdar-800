@@ -430,6 +430,11 @@ void setup() {
   regulator_EEV.Ki = 0.2;    
   regulator_EEV.Kd = 1.0;
 
+
+
+airflow_target_percent = 45;
+airflow_supply_exhaust_diff = 0;
+
   pinMode(0, INPUT_PULLUP);
 }   //  End of SETUP
 
@@ -613,6 +618,14 @@ void loop() {
     if (millis() - lastHASend > 30000) { // Каждые 30 секунд
       sendMQTTData();
       lastHASend = millis();
+    }
+
+    static unsigned long lastAirflowUpdate = 0;
+    if (millis() - lastAirflowUpdate >= 5000) {  // Каждые 5 секунд
+
+        updateAirflow();
+        
+        lastAirflowUpdate = millis();
     }
   }
   // -HA- 
