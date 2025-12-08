@@ -430,11 +430,6 @@ void setup() {
   regulator_EEV.Ki = 0.2;    
   regulator_EEV.Kd = 1.0;
 
-<<<<<<< HEAD
-
-
-airflow_target_percent = 45;
-airflow_supply_exhaust_diff = 0;
 
 humidity_target_min = 40.0;
 humidity_target_max = 60.0;
@@ -442,8 +437,7 @@ humidity_hysteresis = 2.0;
 airflow_min_health = 30;    // Минимальный санитарный воздухообмен 30%
 airflow_max_limit = 80;     // Максимальный при контроле влажности 80%
 
-=======
->>>>>>> parent of 23e1a55 (airflow reg)
+
   pinMode(0, INPUT_PULLUP);
 }   //  End of SETUP
 
@@ -628,7 +622,6 @@ void loop() {
       sendMQTTData();
       lastHASend = millis();
     }
-<<<<<<< HEAD
 
     static unsigned long lastAirflowUpdate = 0;
     if (millis() - lastAirflowUpdate >= 10000) {  // Каждые 10 секунд
@@ -641,8 +634,7 @@ void loop() {
         
         lastAirflowUpdate = millis();
     }
-=======
->>>>>>> parent of 23e1a55 (airflow reg)
+
   }
   // -HA- 
 

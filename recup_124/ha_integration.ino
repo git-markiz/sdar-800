@@ -48,11 +48,16 @@ void reconnectMQTT() {
       mqttClient.subscribe((base + "set/custom_exhaust_speed").c_str());
       mqttClient.subscribe((base + "set/eco_mode").c_str());
       mqttClient.subscribe((base + "set/damper_control").c_str());
+      mqttClient.subscribe((base + "set/airflow_percent").c_str());
+      mqttClient.subscribe((base + "set/airflow_diff").c_str());
       mqttClient.subscribe((base + "set/humidity_target_max").c_str());
       mqttClient.subscribe((base + "set/humidity_target_min").c_str());
       mqttClient.subscribe((base + "set/humidity_mode").c_str());
       mqttClient.subscribe((base + "set/humidity_hysteresis").c_str());
- 
+      mqttClient.subscribe((base + "sensors/humidity/inside").c_str());
+      mqttClient.subscribe((base + "sensors/temperature/inside").c_str());
+      mqttClient.subscribe((base + "sensors/humidity/outside").c_str());
+      mqttClient.subscribe((base + "sensors/temperature/outside").c_str());
       
       Serial.println("✅ MQTT subscriptions set");
       first_connect = false;
@@ -87,22 +92,10 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     regulator.setpoint = T_goal;
     
   } else if (topicStr.endsWith("set/fan_supply_speed")) {
-    fan_pr = getSafeFanSpeed(message.toInt(), eco_mode);
+    fan_pr = getSafeFanSpeed(message.toInt());
     
   } else if (topicStr.endsWith("set/fan_exhaust_speed")) {
-    fan_v = getSafeFanSpeed(message.toInt(), eco_mode);
-    
-  } else if (topicStr.endsWith("set/eco_mode")) {
-    eco_mode = (message == "ON");
-    updateFanSpeeds();
-    
-  } else if (topicStr.endsWith("set/presence")) {
-    presence_detected = (message == "ON");
-    updateFanSpeeds();
-    
-  } else if (topicStr.endsWith("set/eco_air_flow")) {
-    eco_air_flow = constrain(message.toFloat(), 150.0, 500.0);
-    if (eco_mode) updateFanSpeeds();
+    fan_v = getSafeFanSpeed(message.toInt());
     
   } else if (topicStr.endsWith("set/damper_control")) {
 
@@ -120,21 +113,28 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       manual_damper_control = false;
     }
     sendDamperStatus();
-<<<<<<< HEAD
-
   } else if (topicStr.endsWith("set/airflow_mode") || 
           topicStr.endsWith("set/airflow_diff") ||
           topicStr.endsWith("set/custom_supply_speed") ||
           topicStr.endsWith("set/custom_exhaust_speed")) {
       handleAirflowCommands(topicStr, message);
-  } else if (topicStr.endsWith("set/humidity_target_min") ||
-          topicStr.endsWith("set/humidity_target_max") ||
-          topicStr.endsWith("set/humidity_mode") ||
-          topicStr.endsWith("set/humidity_hysteresis")) {
+  // } else if (topicStr.endsWith("set/humidity_target_min") ||
+  //         topicStr.endsWith("set/humidity_target_max") ||
+  //         topicStr.endsWith("set/humidity_mode") ||
+  //         topicStr.endsWith("set/humidity_hysteresis")) {
+
+  } else if (topicStr.endsWith("sensors/humidity/inside")) {
+      processHumidityData("humidity_inside", message.toFloat());
+  } else if (topicStr.endsWith("sensors/temperature/inside")) {
+      processHumidityData("temperature_inside", message.toFloat());
+  } else if (topicStr.endsWith("sensors/humidity/outside")) {
+      processHumidityData("humidity_outside", message.toFloat());
+  } else if (topicStr.endsWith("sensors/temperature/outside")) {
+      processHumidityData("temperature_outside", message.toFloat());
+  } else if (topicStr.indexOf("set/humidity") >= 0 || topicStr.indexOf("set/airflow_min") >= 0) {
       handleHumidityCommands(topicStr, message);
-=======
->>>>>>> parent of 23e1a55 (airflow reg)
   }
+
 }
 
 void sendDamperStatus() {
@@ -164,11 +164,8 @@ void sendMQTTData() {
   sendDefrostData();
   sendEEVData();
   sendDamperStatus();
-<<<<<<< HEAD
   sendAirflowData(calculateRealAirflow());
   sendHumidityData();
-=======
->>>>>>> parent of 23e1a55 (airflow reg)
 }
 
 void sendTemperatureData() {

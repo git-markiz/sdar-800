@@ -29,9 +29,17 @@ void sendDefrostData();
 void sendEEVData();
 void sendDamperStatus();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
-int getSafeFanSpeed(int desired_speed, bool is_eco_mode = false);
-void updateFanSpeeds();
-float calculateRequiredAirExchange();
+
+// Глобальные переменные для управления воздухообменом
+extern int airflow_target_percent;  // Целевой процент (0-100%)
+extern int airflow_supply_exhaust_diff;  // Разница между притоком и вытяжкой
+extern bool airflow_auto_balance;  // Автоматическая балансировка
+
+void updateAirflow();
+float calculateRealAirflow();
+void sendAirflowData(float real_flow);
+void handleAirflowCommands(String topicStr, String message);
+int getSafeFanSpeed(int desired_speed);
 
 // Режим влажности
 enum HumidityMode {
@@ -40,6 +48,12 @@ enum HumidityMode {
 };
 
 // Контроль влажности
+// Данные с датчиков влажности
+extern float humidity_inside;
+extern float temperature_inside;
+extern float humidity_outside;
+extern float temperature_outside;
+
 extern float humidity_target_min;
 extern float humidity_target_max;
 extern float humidity_hysteresis;
@@ -48,12 +62,15 @@ extern float abs_humidity_outside;
 extern int airflow_min_health;
 extern int airflow_max_limit;
 extern HumidityMode humidity_mode;
+extern bool humidity_data_valid;
+extern String humidity_status;
 
 // Прототипы функций
 void updateHumidityCalculations();
 int calculateAirflowForHumidity();
 void sendHumidityData();
 void handleHumidityCommands(String topicStr, String message);
+void processHumidityData(String sensor_name, float value);
 float calculateAbsoluteHumidity(float temperature, float relative_humidity);
 
 #endif

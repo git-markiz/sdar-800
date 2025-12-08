@@ -1,0 +1,29 @@
+automation:
+  # Отправка данных каждые 5 минут
+  - id: "pvu_send_humidity_data_periodic"
+    alias: "Отправка данных влажности в ПВУ (периодически)"
+    trigger:
+      - platform: time_pattern
+        minutes: "/5"  # Каждые 5 минут
+    action:
+      # Влажность и температура внутри
+      - service: mqtt.publish
+        data:
+          topic: "sundue/sdar-800/sensors/humidity/inside"
+          payload: "{{ states('sensor.0xa4c1381ca8268ee7_humidity') | float | round(1) }}"
+          
+      - service: mqtt.publish
+        data:
+          topic: "sundue/sdar-800/sensors/temperature/inside"
+          payload: "{{ states('sensor.0xa4c1381ca8268ee7_temperature') | float | round(1) }}"
+          
+      # Влажность и температура снаружи
+      - service: mqtt.publish
+        data:
+          topic: "sundue/sdar-800/sensors/humidity/outside"
+          payload: "{{ states('sensor.unknown_humidity') | float | round(1) }}"
+          
+      - service: mqtt.publish
+        data:
+          topic: "sundue/sdar-800/sensors/temperature/outside"
+          payload: "{{ states('sensor.unknown_temperature') | float | round(1) }}"
