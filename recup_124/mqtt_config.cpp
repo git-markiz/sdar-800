@@ -43,21 +43,6 @@ bool loadMQTTConfig() {
         else if (line.startsWith("mqtt_enabled=")) {
             mqttConfig.enabled = (line.substring(13).toInt() == 1);
         }
-        else if (line.startsWith("airflow_eco=")) {
-            mqttConfig.airflow.eco_flow = line.substring(12).toInt();
-        }
-        else if (line.startsWith("airflow_normal=")) {
-            mqttConfig.airflow.normal_flow = line.substring(15).toInt();
-        }
-        else if (line.startsWith("airflow_high=")) {
-            mqttConfig.airflow.high_flow = line.substring(13).toInt();
-        }
-        else if (line.startsWith("airflow_turbo=")) {
-            mqttConfig.airflow.turbo_flow = line.substring(14).toInt();
-        }
-        else if (line.startsWith("airflow_diff=")) {
-            mqttConfig.airflow.supply_exhaust_diff = line.substring(13).toInt();
-        }
     }
     
     file.close();

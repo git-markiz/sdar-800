@@ -32,19 +32,38 @@ int getSafeFanSpeed(int desired_speed) {
 
 // Главная функция обновления скоростей вентиляторов
 void updateAirflow() {
-    // Применяем безопасные ограничения
-    int safe_speed = getSafeFanSpeed(airflow_target_percent);
+    // Рассчитываем воздухообмен с учетом влажности
+    int target_airflow = airflow_target_percent;
     
-    // Рассчитываем скорости с учетом балансировки
-    if (airflow_auto_balance) {
-        // Автоматическая балансировка
-        int diff = calculateAutoBalance();
-        fan_pr = constrain(safe_speed + diff, 0, 100);
-        fan_v = constrain(safe_speed - diff, 0, 100);
+    if (humidity_mode == HUMIDITY_AUTO) {
+        target_airflow = calculateAirflowForHumidity();
+        
+        // Применяем безопасные ограничения
+        int safe_speed = getSafeFanSpeed(target_airflow);
+        
+        // Рассчитываем скорости с учетом балансировки
+        if (airflow_auto_balance) {
+            // Автоматическая балансировка
+            int diff = calculateAutoBalance();
+            fan_pr = constrain(safe_speed + diff, 0, 100);
+            fan_v = constrain(safe_speed - diff, 0, 100);
+        } else {
+            // Ручная балансировка
+            fan_pr = constrain(safe_speed + airflow_supply_exhaust_diff, 0, 100);
+            fan_v = constrain(safe_speed - airflow_supply_exhaust_diff, 0, 100);
+        }
     } else {
-        // Ручная балансировка
-        fan_pr = constrain(safe_speed + airflow_supply_exhaust_diff, 0, 100);
-        fan_v = constrain(safe_speed - airflow_supply_exhaust_diff, 0, 100);
+        // Ручной режим влажности
+        int safe_speed = getSafeFanSpeed(target_airflow);
+        
+        if (airflow_auto_balance) {
+            int diff = calculateAutoBalance();
+            fan_pr = constrain(safe_speed + diff, 0, 100);
+            fan_v = constrain(safe_speed - diff, 0, 100);
+        } else {
+            fan_pr = constrain(safe_speed + airflow_supply_exhaust_diff, 0, 100);
+            fan_v = constrain(safe_speed - airflow_supply_exhaust_diff, 0, 100);
+        }
     }
 }
 
