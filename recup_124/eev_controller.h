@@ -1,0 +1,110 @@
+// eev_controller.h - Инкапсулированный контроллер EEV
+#ifndef EEV_CONTROLLER_H
+#define EEV_CONTROLLER_H
+
+#include <Arduino.h>
+
+// Перечисление состояний системы
+enum class SystemState {
+    STARTUP,        // Запуск системы
+    STABILIZING,    // Стабилизация после запуска
+    RUNNING,        // Рабочий режим с PID
+    FAULT,          // Аварийный режим
+    SAFETY_HOLD     // Ожидание после срабатывания защиты
+};
+
+// Структура для датчиков (входные данные)
+struct SensorData {
+    float evaporator_out;   // T2 - температура после испарителя
+    float refrigerant_out;  // T4 - температура фреона на выходе испарителя
+    float condenser_temp;   // T8 - температура конденсатора
+    float supply_air;       // T6 - температура приточного воздуха
+    int compressor_rpm;     // Обороты компрессора
+    bool compressor_running;
+    bool system_enabled;
+    int mode;               // 1=нагрев, 2=охлаждение
+    float target_temp;      // Целевая температура
+};
+
+// Структура для управления (выходные данные)
+struct ControlOutput {
+    int eev_position;       // Позиция EEV (0-400)
+    int eev_correction;     // Коррекция для EEV
+    int compressor_speed;   // Рекомендуемые обороты
+    float target_sh;        // Целевой суперперегрев
+    SystemState state;      // Текущее состояние
+    String status_message;  // Статусное сообщение
+    bool safety_triggered;  // Флаг срабатывания защиты
+};
+
+// Основной класс контроллера
+class EEVController {
+private:
+    // Внутреннее состояние
+    SystemState current_state;
+    unsigned long state_start_time;
+    unsigned long system_start_time;
+    unsigned long last_correction_time;
+    
+    // Текущая позиция EEV
+    int current_eev_position;
+    
+    // Таблица запуска
+    struct StartupPoint {
+        int time_sec;
+        float target_sh;
+        int eev_position;
+    };
+    
+    static const StartupPoint startup_table[6];
+    
+    // PID параметры
+    struct PIDParams {
+        float kp, ki, kd;
+        float integral;
+        float last_error;
+        unsigned long last_update;
+    } pid_superheat, pid_condenser;
+    
+    // Конфигурация
+    struct Config {
+        float target_superheat;
+        float condenser_limit;
+        float freeze_protection;
+        int eev_min, eev_max;
+        int eev_max_step;
+        int compressor_delay;
+    } config;
+    
+    // Приватные методы
+    void handleStartup(const SensorData& sensors, ControlOutput& output);
+    void handleRunning(const SensorData& sensors, ControlOutput& output);
+    void handleSafety(const SensorData& sensors, ControlOutput& output);
+    
+    bool checkSafety(const SensorData& sensors, ControlOutput& output);
+    void applyPID(const SensorData& sensors, ControlOutput& output);
+    void calculateSuperheat(const SensorData& sensors, float& sh) const;
+    
+public:
+    // Конструктор
+    EEVController();
+    
+    // Публичные методы
+    void initialize();
+    void update(const SensorData& sensors, ControlOutput& output);
+    
+    // Конфигурация
+    void setTargetSuperheat(float sh);
+    void setLimits(int min_pos, int max_pos, int max_step);
+    void setPIDParams(float kp, float ki, float kd);
+    
+    // Состояние системы
+    SystemState getState() const;
+    void resetToStartup();
+    void forceState(SystemState new_state);
+    
+    // Геттеры
+    int getCurrentEEVPosition() const;
+    float getCurrentSuperheat(const SensorData& sensors) const;
+};
+#endif

@@ -213,6 +213,7 @@ bool BLE_connect = 0;
 // настройки для HA -
 #include "ha_config.h"
 
+
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <Update.h>
@@ -223,7 +224,21 @@ bool BLE_connect = 0;
 #include <GParser.h>
 #include "GyverPID.h"
 
-
+#include "eev_controller.h"
+EEVController eev_controller;
+ControlOutput control;
+// Данные с датчиков
+SensorData sensors = {
+    .evaporator_out = 20.0f,
+    .refrigerant_out = 12.0f,
+    .condenser_temp = 45.0f,
+    .supply_air = 22.0f,
+    .compressor_rpm = 30,
+    .compressor_running = true,
+    .system_enabled = true,
+    .mode = 1,
+    .target_temp = 22.0f
+};
 
 #define MEGA_RESET_PIN 21
 //#define FORMAT_SPIFFS_IF_FAILED true

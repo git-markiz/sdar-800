@@ -91,11 +91,11 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     T_goal = message.toInt();
     regulator.setpoint = T_goal;
     
-  } else if (topicStr.endsWith("set/fan_supply_speed")) {
-    fan_pr = getSafeFanSpeed(message.toInt());
+  // } else if (topicStr.endsWith("set/fan_supply_speed")) {
+  //   fan_pr = getSafeFanSpeed(message.toInt());
     
-  } else if (topicStr.endsWith("set/fan_exhaust_speed")) {
-    fan_v = getSafeFanSpeed(message.toInt());
+  // } else if (topicStr.endsWith("set/fan_exhaust_speed")) {
+  //   fan_v = getSafeFanSpeed(message.toInt());
     
   } else if (topicStr.endsWith("set/damper_control")) {
 
