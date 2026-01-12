@@ -13,8 +13,8 @@ const EEVController::StartupPoint EEVController::startup_table[6] = {
 
 // Конструктор
 EEVController::EEVController() {
-    current_state = SystemState::STARTUP;
-    current_eev_position = 190; // Начальная позиция
+    current_state = SystemState::IDLE;
+    current_eev_position = 250; // Начальная позиция в idle
     state_start_time = millis();
     system_start_time = millis();
     last_correction_time = 0;
@@ -27,6 +27,7 @@ EEVController::EEVController() {
     config.eev_max = 400;
     config.eev_max_step = 10;
     config.compressor_delay = 15;
+    config.idle_eev_position = 250; // EEV наполовину открыт в idle
     
     // PID параметры по умолчанию
     pid_superheat.kp = 2.0f;
@@ -46,12 +47,16 @@ EEVController::EEVController() {
 
 // Инициализация
 void EEVController::initialize() {
-    current_state = SystemState::STARTUP;
+    current_state = SystemState::IDLE;
     state_start_time = millis();
     system_start_time = millis();
-    current_eev_position = startup_table[0].eev_position;
+    current_eev_position = config.idle_eev_position;
     
-    Serial.println("✅ EEVController: Инициализирован в состоянии STARTUP");
+    // Сброс интегралов PID
+    pid_superheat.integral = 0.0f;
+    pid_condenser.integral = 0.0f;
+    
+    Serial.println("✅ EEVController: Инициализирован в состоянии IDLE");
 }
 
 // Основной метод обновления
@@ -67,6 +72,13 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
         .safety_triggered = false
     };
     
+    // Проверка условий для перехода в IDLE
+    if (shouldTransitionToIdle(sensors) && current_state != SystemState::IDLE) {
+        current_state = SystemState::IDLE;
+        state_start_time = millis();
+        output.status_message = "Переход в режим ожидания (IDLE)";
+    }
+    
     // Проверка безопасности (высший приоритет)
     if (checkSafety(sensors, output)) {
         output.safety_triggered = true;
@@ -76,6 +88,10 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     
     // Обработка по текущему состоянию
     switch (current_state) {
+        case SystemState::IDLE:
+            handleIdle(sensors, output);
+            break;
+            
         case SystemState::STARTUP:
             handleStartup(sensors, output);
             break;
@@ -103,8 +119,78 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     }
 }
 
-// Обработка фазы запуска
+// Проверка условий для перехода в IDLE
+bool EEVController::shouldTransitionToIdle(const SensorData& sensors) {
+    // Условия для перехода в IDLE:
+    // 1. Система выключена
+    if (!sensors.system_enabled) {
+        return true;
+    }
+    
+    // 2. Компрессор не работает
+    if (!sensors.compressor_running || sensors.compressor_rpm <= 0) {
+        return true;
+    }
+    
+    // 3. Режим оттайки (если есть такой флаг)
+    // if (sensors.defrost_mode) {
+    //     return true;
+    // }
+    
+    return false;
+}
+
+// Обработка режима ожидания (IDLE)
+void EEVController::handleIdle(const SensorData& sensors, ControlOutput& output) {
+    // В режиме ожидания двигаем EEV к позиции ожидания
+    if (current_eev_position != config.idle_eev_position) {
+        moveToIdlePosition(output);
+        return;
+    }
+    
+    // Проверка условий для выхода из IDLE
+    if (sensors.system_enabled && 
+        sensors.compressor_running && 
+        sensors.compressor_rpm > 0) {
+        
+        // Переход к запуску
+        current_state = SystemState::STARTUP;
+        state_start_time = millis();
+        system_start_time = millis();
+        output.status_message = "Запуск системы...";
+        
+        // Сброс интегралов PID при старте
+        pid_superheat.integral = 0.0f;
+        pid_condenser.integral = 0.0f;
+    } else {
+        output.status_message = "Ожидание (компрессор выключен)";
+    }
+}
+
+// Перемещение EEV в позицию ожидания
+void EEVController::moveToIdlePosition(ControlOutput& output) {
+    int correction = config.idle_eev_position - current_eev_position;
+    
+    // Плавное перемещение
+    if (abs(correction) > 5) {
+        correction = constrain(correction, -20, 20);
+        output.eev_correction = correction;
+        output.status_message = "IDLE: EEV → " + String(config.idle_eev_position);
+    } else {
+        // Если почти на месте - устанавливаем точно
+        output.eev_correction = correction;
+    }
+}
+
+// Обработка фазы запуска (обновленная)
 void EEVController::handleStartup(const SensorData& sensors, ControlOutput& output) {
+    // Проверка, не вернулись ли мы в IDLE
+    if (shouldTransitionToIdle(sensors)) {
+        current_state = SystemState::IDLE;
+        output.status_message = "Прерван запуск - переход в IDLE";
+        return;
+    }
+    
     unsigned long runtime = (millis() - system_start_time) / 1000;
     
     // Находим текущую точку в таблице
@@ -139,8 +225,15 @@ void EEVController::handleStartup(const SensorData& sensors, ControlOutput& outp
     }
 }
 
-// Обработка рабочего режима
+// Обработка рабочего режима (обновленная)
 void EEVController::handleRunning(const SensorData& sensors, ControlOutput& output) {
+    // Проверка, не вернулись ли мы в IDLE
+    if (shouldTransitionToIdle(sensors)) {
+        current_state = SystemState::IDLE;
+        output.status_message = "Переход в IDLE (компрессор остановлен)";
+        return;
+    }
+    
     // Проверяем время с последней коррекции
     if (millis() - last_correction_time < 1000) {
         return; // Минимальный интервал 1 секунда
@@ -161,7 +254,7 @@ void EEVController::handleRunning(const SensorData& sensors, ControlOutput& outp
     applyPID(sensors, output);
 }
 
-// Проверка безопасности
+// Проверка безопасности (без изменений)
 bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output) {
     float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
     
@@ -187,9 +280,9 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
     return false;
 }
 
-// Обработка аварийной ситуации
+// Обработка аварийной ситуации (обновленная)
 void EEVController::handleSafety(const SensorData& sensors, ControlOutput& output) {
-    // В аварийной ситуации закрываем EEV на 30 шагов
+    // В аварийной ситуации закрываем EEV
     int safety_correction = 30;
     
     // Проверяем границы
@@ -208,7 +301,7 @@ void EEVController::handleSafety(const SensorData& sensors, ControlOutput& outpu
                   String(output.eev_correction) + " шагов");
 }
 
-// Применение PID регулирования
+// Применение PID регулирования (без изменений)
 void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
     float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
     
@@ -257,17 +350,7 @@ void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
     }
 }
 
-// Расчет текущего суперперегрева
-void EEVController::calculateSuperheat(const SensorData& sensors, float& sh) const {
-    sh = sensors.evaporator_out - sensors.refrigerant_out;
-}
-
-// Геттер текущего суперперегрева
-float EEVController::getCurrentSuperheat(const SensorData& sensors) const {
-    return sensors.evaporator_out - sensors.refrigerant_out;
-}
-
-// Конфигурационные методы
+// Конфигурационные методы (добавлен setIdlePosition)
 void EEVController::setTargetSuperheat(float sh) {
     config.target_superheat = constrain(sh, 4.0f, 15.0f);
 }
@@ -279,22 +362,29 @@ void EEVController::setLimits(int min_pos, int max_pos, int max_step) {
     current_eev_position = constrain(current_eev_position, min_pos, max_pos);
 }
 
+void EEVController::setIdlePosition(int position) {
+    config.idle_eev_position = constrain(position, config.eev_min, config.eev_max);
+}
+
 void EEVController::setPIDParams(float kp, float ki, float kd) {
     pid_superheat.kp = kp;
     pid_superheat.ki = ki;
     pid_superheat.kd = kd;
 }
 
-// Методы управления состоянием
+// Методы управления состоянием (добавлен resetToIdle)
 SystemState EEVController::getState() const {
     return current_state;
 }
 
-void EEVController::resetToStartup() {
-    current_state = SystemState::STARTUP;
-    system_start_time = millis();
+void EEVController::resetToIdle() {
+    current_state = SystemState::IDLE;
     state_start_time = millis();
-    current_eev_position = startup_table[0].eev_position;
+    current_eev_position = config.idle_eev_position;
+    
+    // Сброс интегралов PID
+    pid_superheat.integral = 0.0f;
+    pid_condenser.integral = 0.0f;
 }
 
 void EEVController::forceState(SystemState new_state) {
@@ -302,7 +392,32 @@ void EEVController::forceState(SystemState new_state) {
     state_start_time = millis();
 }
 
-// Геттер позиции EEV
+// Геттеры (добавлен isCompressorAllowedToChange)
 int EEVController::getCurrentEEVPosition() const {
     return current_eev_position;
+}
+
+float EEVController::getCurrentSuperheat(const SensorData& sensors) const {
+    return sensors.evaporator_out - sensors.refrigerant_out;
+}
+
+// Расчет текущего суперперегрева
+void EEVController::calculateSuperheat(const SensorData& sensors, float& sh) const {
+    sh = sensors.evaporator_out - sensors.refrigerant_out;
+}
+
+bool EEVController::isCompressorAllowedToChange(const SensorData& sensors) const {
+    // В IDLE и SAFETY_HOLD изменения компрессора не разрешены
+    if (current_state == SystemState::IDLE || 
+        current_state == SystemState::SAFETY_HOLD ||
+        current_state == SystemState::FAULT) {
+        return false;
+    }
+    
+    // Проверка времени с последней коррекции EEV
+    if (millis() - last_correction_time < config.compressor_delay * 1000) {
+        return false;
+    }
+    
+    return true;
 }

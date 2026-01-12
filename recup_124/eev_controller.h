@@ -6,6 +6,7 @@
 
 // Перечисление состояний системы
 enum class SystemState {
+    IDLE,           // Ожидание (компрессор выключен)
     STARTUP,        // Запуск системы
     STABILIZING,    // Стабилизация после запуска
     RUNNING,        // Рабочий режим с PID
@@ -74,16 +75,20 @@ private:
         int eev_min, eev_max;
         int eev_max_step;
         int compressor_delay;
+        int idle_eev_position;  // Позиция EEV в режиме ожидания
     } config;
     
     // Приватные методы
+    void handleIdle(const SensorData& sensors, ControlOutput& output);
     void handleStartup(const SensorData& sensors, ControlOutput& output);
     void handleRunning(const SensorData& sensors, ControlOutput& output);
     void handleSafety(const SensorData& sensors, ControlOutput& output);
     
     bool checkSafety(const SensorData& sensors, ControlOutput& output);
+    bool shouldTransitionToIdle(const SensorData& sensors);
     void applyPID(const SensorData& sensors, ControlOutput& output);
     void calculateSuperheat(const SensorData& sensors, float& sh) const;
+    void moveToIdlePosition(ControlOutput& output);
     
 public:
     // Конструктор
@@ -96,15 +101,17 @@ public:
     // Конфигурация
     void setTargetSuperheat(float sh);
     void setLimits(int min_pos, int max_pos, int max_step);
+    void setIdlePosition(int position);
     void setPIDParams(float kp, float ki, float kd);
     
     // Состояние системы
     SystemState getState() const;
-    void resetToStartup();
+    void resetToIdle();
     void forceState(SystemState new_state);
     
     // Геттеры
     int getCurrentEEVPosition() const;
     float getCurrentSuperheat(const SensorData& sensors) const;
+    bool isCompressorAllowedToChange(const SensorData& sensors) const;
 };
 #endif
