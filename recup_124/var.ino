@@ -344,14 +344,97 @@ void Print_test() {
 //---------------------------------------------------------------------------------------
 
 
-
+// Вспомогательная функция для отображения состояния
+String getStateName(SystemState state) {
+    switch(state) {
+        case SystemState::IDLE: return "Ожидание";
+        case SystemState::STARTUP: return "Запуск";
+        case SystemState::STABILIZING: return "Стабилизация";
+        case SystemState::RUNNING: return "Рабочий";
+        case SystemState::FAULT: return "Авария";
+        case SystemState::SAFETY_HOLD: return "Защита";
+        case SystemState::ADAPTING: return "Адаптация";
+        default: return "Неизвестно";
+    }
+}
 
 void workERV() {
 
-    if (co_erv == 15) {    //секундный счетчик
+ if (co_erv == 5) {    //секундный счетчик
+ 
+      Serial.println("workERV");
+
+      // === ИСПОЛЬЗУЕМ НОВЫЙ АДАПТИВНЫЙ КОНТРОЛЛЕР EEV ===
+                  
+      // 1. Подготавливаем данные датчиков
+      sensors.evaporator_out = st2;      // T2 - воздух после испарителя
+      sensors.refrigerant_out = st4;     // T4 - фреон на выходе испарителя
+      sensors.condenser_temp = st8;      // T8 - температура конденсатора
+      sensors.supply_air = st6;          // T6 - температура приточного воздуха
+      sensors.compressor_rpm = currentHz1;
+      sensors.compressor_running = (currentHz1 > 0);
+      sensors.system_enabled = SET_ON;
+      sensors.mode = modeHP;             // 1=нагрев, 2=охлаждение
+      sensors.target_temp = T_goal;
+      sensors.outdoor_temp = st0;        // T0 - наружная температура
+      
+      // 2. Обновляем нагрузку для адаптивной уставки
+      // eev_controller.setLoadValues(fan_pr, currentHz1, st6 - T_goal);
+      
+      // 3. Вызываем основной метод контроллера
+      eev_controller.update(sensors, eev_control);
+      
+      // 4. Получаем адаптивную уставку для отображения
+      float adaptive_target_sh = eev_controller.getAdaptiveTargetSH();
+      float current_sh = st2 - st4;
+      // 5. Применяем коррекцию EEV
+      if (eev_control.eev_correction != 0) {
+          // eev_correction = constrain(eev_correction, -30, 30);
+          
+          sendERV(eev_control.eev_correction);
+          currentERV += eev_control.eev_correction;
+          // currentERV = eev_controller.getCurrentEEVPosition();
+          
+          // Логирование
+
+          SystemState eev_state = eev_controller.getState();
+          
+          Serial.println("🎛️ EEV Контроллер: ");
+          Serial.println("   Состояние: " + getStateName(eev_state));
+          Serial.println("   Текущий SH: " + String(current_sh, 1) + "°C");
+          Serial.println("   Целевой SH: " + String(adaptive_target_sh, 1) + "°C");
+          Serial.println("   Коррекция: " + String(eev_control.eev_correction));
+          Serial.println("   Позиция: " + String(currentERV));
+          
+          if (eev_control.safety_triggered) {
+              Serial.println("   ⚠️ Сработала защита: " + eev_control.status_message);
+          }
+          // Serial.println("🎛️ EEV: KP=" + String(adaptive_target_sh, 1) + 
+          //             "°C, T_cond=" + String(st8, 1) + 
+          //             "°C, correction=" + String(eev_control.eev_correction) +
+          //             ", position=" + String(currentERV));
+      } else {  // Стабильная работа
+          Serial.println("🎛️ EEV: Стабильно. Состояние: " + getStateName( eev_controller.getState() ) );
+          Serial.println("SH=" + String(st2-st4, 1) + 
+                  "°C, цель=" + String(adaptive_target_sh, 1) + "°C");
+      }
+
+      co_erv = 0;
+
+    } else {
+        co_erv += 1;
+        erv_s = "0:" + String(currentERV) ;
+
+    }    
+
+}
+
+void workERV_old() {
+
+    if (co_erv == 5) {    //секундный счетчик
  
 
-    Serial.println("workERV");
+      Serial.println("workERV");
 
       int dERV;
 
@@ -481,101 +564,75 @@ void workERV() {
 
             //-----------------------------------   ERV Sposob 2
 
-     } else if (ERV_mode == 2) {   // ПО перегреву - ЗАМЕНЯЕМ на PID
-            if (SET_ON == 0) {
-                setERV = 400;
-                dERV = setERV - currentERV;
-                if (dERV != 0) {
-                    sendERV(dERV);
-                    delay(2000);
-                    currentERV = currentERV + dERV;
-                }
-            } else {
-                if (currentHz1 > 0 ) { 
-                    // === НОВЫЙ АЛГОРИТМ УПРАВЛЕНИЯ EEV ===
-        
-                    // 🔒 ЗАЩИТНЫЕ ПРОВЕРКИ (высший приоритет)
-                    if ( st2 <= T_freeze) {
-                        Serial.println("❄️ EEV: Защита от замерзания! Закрыть 50");
-                        sendERV(50);
-                        currentERV += 50;
-                        co_erv = 0;
-                        return;
-                    }
-                    
-                    if ( st8 >= HP_danger_high) {
-                        Serial.println("🔥 EEV: Опасная температура! Закрыть 30");
-                        sendERV(30);
-                        currentERV += 30;
-                        co_erv = 0;
-                        return;
-                    }
-                    
-                    // Расчет качественного перегрева
-                    float KP = 0;
+      } else if (ERV_mode == 2) {   // ПО перегреву - ЗАМЕНЯЕМ на PID
+              if (SET_ON == 0) {
+                  setERV = 400;
+                  dERV = setERV - currentERV;
+                  if (dERV != 0) {
+                      sendERV(dERV);
+                      delay(2000);
+                      currentERV = currentERV + dERV;
+                  }
+              } else {
+                  if (currentHz1 > 0 ) { 
+                      // === ИСПОЛЬЗУЕМ НОВЫЙ АДАПТИВНЫЙ КОНТРОЛЛЕР EEV ===
+                  
+                      // 1. Подготавливаем данные датчиков
+                      sensors.evaporator_out = st2;      // T2 - воздух после испарителя
+                      sensors.refrigerant_out = st4;     // T4 - фреон на выходе испарителя
+                      sensors.condenser_temp = st8;      // T8 - температура конденсатора
+                      sensors.supply_air = st6;          // T6 - температура приточного воздуха
+                      sensors.compressor_rpm = currentHz1;
+                      sensors.compressor_running = (currentHz1 > 0);
+                      sensors.system_enabled = SET_ON;
+                      sensors.mode = modeHP;             // 1=нагрев, 2=охлаждение
+                      sensors.target_temp = T_goal;
+                      sensors.outdoor_temp = st0;        // T0 - наружная температура
+                      
+                      // 2. Обновляем нагрузку для адаптивной уставки
+                      // eev_controller.setLoadValues(fan_pr, currentHz1, st6 - T_goal);
+                      
+                      // 3. Вызываем основной метод контроллера
+                      eev_controller.update(sensors, eev_control);
+                      
+                      // 4. Получаем адаптивную уставку для отображения
+                      float adaptive_target_sh = eev_controller.getAdaptiveTargetSH();
+                      float current_sh = st2 - st4;
+                      // 5. Применяем коррекцию EEV
+                      if (eev_control.eev_correction != 0) {
+                          // eev_correction = constrain(eev_correction, -30, 30);
+                          
+                          sendERV(eev_control.eev_correction);
+                          currentERV += eev_control.eev_correction;
+                          // currentERV = eev_controller.getCurrentEEVPosition();
+                          
+                          // Логирование
 
-                    KP = st2 - st4;  // T_возд_после - T_фреон_вых
-                    
-                    if (KP <= KP_danger_low) {
-                        Serial.println("⚠️ EEV: Опасный низкий перегрев! Закрыть 20");
-                        sendERV(20);
-                        currentERV += 20;
-                        co_erv = 0;
-                        return;
-                    }
+                          SystemState eev_state = eev_controller.getState();
+                          
+                          Serial.println("🎛️ EEV Контроллер: ");
+                          Serial.println("   Состояние: " + getStateName(eev_state));
+                          Serial.println("   Текущий SH: " + String(current_sh, 1) + "°C");
+                          Serial.println("   Целевой SH: " + String(adaptive_target_sh, 1) + "°C");
+                          Serial.println("   Коррекция: " + String(eev_control.eev_correction));
+                          Serial.println("   Позиция: " + String(currentERV));
+                          
+                          if (eev_control.safety_triggered) {
+                              Serial.println("   ⚠️ Сработала защита: " + eev_control.status_message);
+                          }
+                          // Serial.println("🎛️ EEV: KP=" + String(adaptive_target_sh, 1) + 
+                          //             "°C, T_cond=" + String(st8, 1) + 
+                          //             "°C, correction=" + String(eev_control.eev_correction) +
+                          //             ", position=" + String(currentERV));
+                      } else {  // Стабильная работа
+                          Serial.println("🎛️ EEV: Стабильно, SH=" + String(st2-st4, 1) + 
+                                  "°C, цель=" + String(adaptive_target_sh, 1) + "°C");
+                      }
 
-                    // 📊 ОСНОВНОЙ АЛГОРИТМ РЕГУЛИРОВАНИЯ
-                    int eev_correction = 0;
-                                        
-                    // Регулирование по перегреву
-                    if (KP > 8.2) {
-                        eev_correction += 5;  // Слишком большой перегрев - закрыть
-                        Serial.println("📈 EEV: Большой перегрев +5");
-                    } else if (KP < 3.5) {  // стабильно <= 4 гр вых - фреон. вых-вх около 9 макс
-                        eev_correction -= 5;  // Слишком маленький перегрев - открыть
-                        Serial.println("📉 EEV: Малый перегрев -5");
-                    }
-                    
-                    // Регулирование по температуре конденсатора
-                    // 🔽 НОВАЯ ЛОГИКА: Компрессор на минимуме и перегрев притока
-                    if (currentHz1 <= F1_min + 1 && st6 > T_goal + 1) {
-                        // Компрессор на минимальных оборотах, температура превышена
-                        // !!! игнор коррекции KP
-                        eev_correction = 1;  // Закрываем EEV для снижения производительности
-                        Serial.println("🎯 EEV: Компрессор на минимуме, превышение температуры! Закрыть 1");
-                    } else {
-                        if (st8 > HP_target_high) {
-                            eev_correction += 8;  // Высокая температура - закрыть
-                            Serial.println("🔥 EEV: Высокая T конденсатора +8");
-                        } else if (st8 < HP_target_low) {
-                            eev_correction -= 3;  // Низкая температура - открыть
-                            Serial.println("❄️ EEV: Низкая T конденсатора -3");
-                        }
-                    }
-                    
-                    
-                    // Применение коррекции
-                    if (eev_correction != 0) {
-                        eev_correction = constrain(eev_correction, -30, 30);
-                        // if ( 170 <= (currentERV + eev_correction) <= 430) {
-                          sendERV(eev_correction);
-                          currentERV += eev_correction;
-                        // }
-                        // currentERV = constrain(currentERV, 200, 400);
-                        
-                        Serial.println("🎛️ EEV: KP=" + String(KP, 1) + 
-                                    "°C, T_cond=" + String(st8, 1) + 
-                                    "°C, correction=" + String(eev_correction) +
-                                    ", position=" + String(currentERV));
-                    } else {
-                        Serial.println("🎛️ EEV: Стабильно KP=" + String(KP, 1) + 
-                                    "°C, T_cond=" + String(st8, 1) + "°C");
-                    }
+                  }
 
-                }
-
-            }
-     }
+              }
+      }
       co_erv = 0;
 
     } else {
@@ -704,7 +761,13 @@ void Ottaika_START () {
       sR1 = 0;
       sR7 = 0;             // COMP 2 OFF
       compWork2 = "0";
-      cout8 = 0;      
+      cout8 = 0;  
+
+      // // Переводим EEV контроллер в IDLE или специальный режим
+      // eev_controller.forceState(SystemState::IDLE);   
+      // // Закрываем EEV (как в вашем коде)
+      // sendERV(400 - currentERV);
+      // currentERV = 400; 
 
 }
 //======================================
@@ -724,6 +787,13 @@ void Ottaika_STOP (){
       Flag_TenPoddona = 1;       
       T3_T2_delay_Millis = millis();
 
+    // // Возвращаем EEV контроллер в нормальный режим
+    // eev_controller.forceState(SystemState::STARTUP);
+    // eev_controller.resetAdaptiveSettings(st0); // Сброс уставки
+    
+    // // Открываем EEV на стартовую позицию
+    // sendERV(200 - currentERV);
+    // currentERV = 200;
 }
 //======================================
 

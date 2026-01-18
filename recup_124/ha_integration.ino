@@ -114,6 +114,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     }
     sendDamperStatus();
   } else if (topicStr.endsWith("set/airflow_mode") || 
+          topicStr.endsWith("set/airflow_percent") ||
           topicStr.endsWith("set/airflow_diff") ||
           topicStr.endsWith("set/custom_supply_speed") ||
           topicStr.endsWith("set/custom_exhaust_speed")) {

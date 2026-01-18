@@ -11,7 +11,8 @@ enum class SystemState {
     STABILIZING,    // Стабилизация после запуска
     RUNNING,        // Рабочий режим с PID
     FAULT,          // Аварийный режим
-    SAFETY_HOLD     // Ожидание после срабатывания защиты
+    SAFETY_HOLD,    // Ожидание после срабатывания защиты
+    ADAPTING        // Режим адаптации уставки после аварии
 };
 
 // Структура для датчиков (входные данные)
@@ -25,6 +26,7 @@ struct SensorData {
     bool system_enabled;
     int mode;               // 1=нагрев, 2=охлаждение
     float target_temp;      // Целевая температура
+    float outdoor_temp;     // Наружная температура (T0)
 };
 
 // Структура для управления (выходные данные)
@@ -36,6 +38,7 @@ struct ControlOutput {
     SystemState state;      // Текущее состояние
     String status_message;  // Статусное сообщение
     bool safety_triggered;  // Флаг срабатывания защиты
+    float adaptive_target_sh; // Адаптивная уставка SH
 };
 
 // Основной класс контроллера
@@ -70,21 +73,37 @@ private:
     // Конфигурация
     struct Config {
         float target_superheat;
+        float min_superheat;
+        float max_superheat;
         float condenser_limit;
         float freeze_protection;
         int eev_min, eev_max;
         int eev_max_step;
         int compressor_delay;
         int idle_eev_position;  // Позиция EEV в режиме ожидания
+        int adaptation_time_ms; // Время адаптации после аварии (мс)
+        int load_change_threshold; // Порог изменения нагрузки для сброса (%)
     } config;
+    
+    // Адаптивная уставка
+    struct AdaptiveSettings {
+        float SH_opt;           // Текущая оптимальная уставка
+        unsigned long last_load_change; // Время последнего изменения нагрузки
+        float previous_load;    // Предыдущее значение нагрузки
+    } adaptive;
     
     // Приватные методы
     void handleIdle(const SensorData& sensors, ControlOutput& output);
     void handleStartup(const SensorData& sensors, ControlOutput& output);
     void handleRunning(const SensorData& sensors, ControlOutput& output);
     void handleSafety(const SensorData& sensors, ControlOutput& output);
-    
+    void handleAdaptation(const SensorData& sensors, ControlOutput& output);
+    void handleSafetyHold(const SensorData& sensors, ControlOutput& output);
+
     bool checkSafety(const SensorData& sensors, ControlOutput& output);
+    void checkLoadChange(const SensorData& sensors);
+    float calculateWeatherFactor(float outdoor_temp) const;
+    float mapFloat(float x, float in_min, float in_max, float out_min, float out_max) const;
     bool shouldTransitionToIdle(const SensorData& sensors);
     void applyPID(const SensorData& sensors, ControlOutput& output);
     void calculateSuperheat(const SensorData& sensors, float& sh) const;
@@ -97,6 +116,10 @@ public:
     // Публичные методы
     void initialize();
     void update(const SensorData& sensors, ControlOutput& output);
+    
+    // Адаптивные методы
+    void resetAdaptiveSettings(float outdoor_temp);
+    void setLoadValues(float airflow_percent, int compressor_rpm, float delta_T);
     
     // Конфигурация
     void setTargetSuperheat(float sh);
@@ -112,6 +135,7 @@ public:
     // Геттеры
     int getCurrentEEVPosition() const;
     float getCurrentSuperheat(const SensorData& sensors) const;
+    float getAdaptiveTargetSH() const;
     bool isCompressorAllowedToChange(const SensorData& sensors) const;
 };
 #endif

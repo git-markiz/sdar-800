@@ -226,19 +226,21 @@ bool BLE_connect = 0;
 
 #include "eev_controller.h"
 EEVController eev_controller;
-ControlOutput control;
+ControlOutput eev_control;
 // Данные с датчиков
-SensorData sensors = {
-    .evaporator_out = 20.0f,
-    .refrigerant_out = 12.0f,
-    .condenser_temp = 45.0f,
-    .supply_air = 22.0f,
-    .compressor_rpm = 30,
-    .compressor_running = true,
-    .system_enabled = true,
-    .mode = 1,
-    .target_temp = 22.0f
-};
+SensorData sensors;
+// SensorData sensors = {
+//     .evaporator_out = 0.0f,
+//     .refrigerant_out = 0.0f,
+//     .condenser_temp = 0.0f,
+//     .supply_air = 0.0f,
+//     .compressor_rpm = 0,
+//     .compressor_running = false,
+//     .system_enabled = false,
+//     .mode = 1,
+//     .target_temp = 00.0f,
+//     .outdoor_temp = 00.0f
+// };
 
 #define MEGA_RESET_PIN 21
 //#define FORMAT_SPIFFS_IF_FAILED true
@@ -394,7 +396,7 @@ void setup() {
   ParseSet(file_to_char);
   }
   // Загружаем настройки из SD карты (после SD.begin())
-  loadMQTTConfig();
+  // loadMQTTConfig();
 
   // === ДОБАВЛЯЕМ ИНИЦИАЛИЗАЦИЮ HA === 
   if (HA_MQTT_ENABLED) {
@@ -445,6 +447,20 @@ void setup() {
   regulator_EEV.Ki = 0.2;    
   regulator_EEV.Kd = 1.0;
 
+// Инициализация EEV контроллера
+    eev_controller.initialize();
+    
+    // Настройка параметров из ваших переменных
+    eev_controller.setTargetSuperheat(KP_target); // из вашего кода: 6.0
+    // eev_controller.setLimits(50, 250, 30); // eev_min_position, eev_max_position, eev_max_change
+    // eev_controller.setPIDParams(eev_Kp, eev_Ki, eev_Kd); // из ваших переменных
+    
+    // Установка защитных параметров
+    // (можно добавить методы в контроллер или использовать ваши переменные)
+    // eev_controller.setSafetyParams(T_freeze, HP_danger_high, KP_danger_low);
+    
+    // Инициализация адаптивной уставки по наружной температуре
+    eev_controller.resetAdaptiveSettings(st0);
 
 humidity_target_min = 40.0;
 humidity_target_max = 60.0;
@@ -523,11 +539,11 @@ void loop() {
             }
 
           // Плавный останов при достижении температуры (только в режиме нагрева)
-          if (modeHP == 1 && st6 >= T_goal + 0.3 && currentHz1 > F1_min) {
-              // Плавно снижаем до минимальных оборотов вместо резкой остановки
-              HZ1 = max(F1_min, currentHz1 - 1); // плавное снижение на 1 Гц/цикл
-              Serial.println("🎯 Достигнута цель! Плавное снижение оборотов");
-          }
+          // if (modeHP == 1 && st6 >= T_goal + 0.3 && currentHz1 > F1_min) {
+          //     // Плавно снижаем до минимальных оборотов вместо резкой остановки
+          //     HZ1 = max(F1_min, currentHz1 - 1); // плавное снижение на 1 Гц/цикл
+          //     Serial.println("🎯 Достигнута цель! Плавное снижение оборотов");
+          // }
           
           if (modeHP == 2 && st6 < T_goal && currentHz1 == 0) { 
             HZ1 = 0;
@@ -849,8 +865,17 @@ void loop() {
             startREG = 1;
           }
 
+          // eev_controller.forceState(SystemState::STARTUP);
         }
 
+// if (flagZashita1 || flagZashita2) {
+//     // При срабатывании защит - сброс EEV контроллера
+//     eev_controller.forceState(SystemState::SAFETY_HOLD);
+    
+//     // Закрываем EEV (как в старом коде)
+//     sendERV(150); // или другое значение
+//     currentERV += 150;
+// }
 //////////////////////////
 
 

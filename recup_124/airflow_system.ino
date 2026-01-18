@@ -99,7 +99,7 @@ void handleAirflowCommands(String topicStr, String message) {
         
         updateAirflow();
         
-    } else if (topicStr.endsWith("set/airflow_balance")) {
+    } else if (topicStr.endsWith("set/airflow_diff")) {
         // Ручная балансировка
         int diff = message.toInt();
         diff = constrain(diff, -30, 30);

@@ -7,11 +7,18 @@
 struct MQTTConfig {
     char server[64] = "homeassistant.local";
     int port = 1883;
-    char user[32] = "login";
-    char password[32] = "pass";
+    char user[32] = "mqtt_sdar-800";
+    char password[32] = "gz9-fYT";
     char base_topic[32] = "sundue/sdar-800/";
     bool enabled = true;
 };
+
+// mqtt_server=homeassistant.local
+// mqtt_port=1883
+// mqtt_user=mqtt_sdar-800
+// mqtt_password=gz9-fYT
+// base_topic=sundue/sdar-800/
+// mqtt_enabled=1
 
 extern MQTTConfig mqttConfig;
 bool loadMQTTConfig();
