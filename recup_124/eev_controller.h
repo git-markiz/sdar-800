@@ -55,6 +55,10 @@ private:
     
     // Текущая позиция EEV
     int current_eev_position;
+
+    // Для отслеживания максимального SH перед падением
+    float max_sh_before_drop;
+    bool tracking_max_sh;
     
     // Таблица запуска
     struct StartupPoint {

@@ -360,10 +360,11 @@ String getStateName(SystemState state) {
 
 void workERV() {
 
- if (co_erv == 5) {    //секундный счетчик
- 
-      Serial.println("workERV");
-
+      static unsigned long lastEEVwork = 0;
+      if (millis() - lastEEVwork < 1000) { // Каждую сек
+        return;
+      }
+      lastEEVwork = millis();
       // === ИСПОЛЬЗУЕМ НОВЫЙ АДАПТИВНЫЙ КОНТРОЛЛЕР EEV ===
                   
       // 1. Подготавливаем данные датчиков
@@ -418,14 +419,6 @@ void workERV() {
           Serial.println("SH=" + String(st2-st4, 1) + 
                   "°C, цель=" + String(adaptive_target_sh, 1) + "°C");
       }
-
-      co_erv = 0;
-
-    } else {
-        co_erv += 1;
-        erv_s = "0:" + String(currentERV) ;
-
-    }    
 
 }
 

@@ -430,7 +430,7 @@ void setup() {
     eev_controller.initialize();
     
     // Настройка параметров из ваших переменных
-    eev_controller.setTargetSuperheat(KP_target); // из вашего кода: 6.0
+    // eev_controller.setTargetSuperheat(KP_target); // из вашего кода: 6.0
     // eev_controller.setLimits(50, 250, 30); // eev_min_position, eev_max_position, eev_max_change
     // eev_controller.setPIDParams(eev_Kp, eev_Ki, eev_Kd); // из ваших переменных
     

@@ -45,6 +45,11 @@ EEVController::EEVController() {
     adaptive.previous_load = 0.0f;
     adaptive.last_load_change = millis();
     
+    // Для отслеживания максимального SH перед падением
+    max_sh_before_drop = 0;
+    tracking_max_sh = false;
+
+
     // PID параметры по умолчанию
     pid_superheat.setpoint = config.target_superheat; // Целевое значение
     pid_superheat.Kp = 1.5f;    // Пропорциональный
@@ -53,7 +58,7 @@ EEVController::EEVController() {
     // pid_superheat.setMode(ON_RATE);    // Дискретный режим/ это ошибка нужен ON_ERROR
     pid_superheat.setDirection(REVERSE); // обатное регулирование
     pid_superheat.setLimits(-config.eev_max_step, config.eev_max_step);
-    pid_superheat.setDt(7000); // Время дискретизации 5сек так как вызов регулятора 1р в 5 секунд в методе WorkERV()
+    pid_superheat.setDt(1000); // Время дискретизации 1сек так как вызов регулятора 1р в 5 секунд в методе WorkERV()
     
     // pid_condenser.kp = 1.0f;
     // pid_condenser.ki = 0.02f;
@@ -376,12 +381,10 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
     float new_SH_opt = current_sh;// - 0.5f; // SH_opt = SH - 0.5
     
     // Ограничиваем минимальное значение
-    new_SH_opt = max(new_SH_opt, config.min_superheat);
+    // new_SH_opt = max(new_SH_opt, config.min_superheat);
     
     // Устанавливаем новую уставку
-    adaptive.SH_opt = new_SH_opt;
-    config.target_superheat = new_SH_opt; // Обновляем и основную уставку
-    pid_superheat.setpoint = config.target_superheat;
+    setTargetSuperheat(new_SH_opt);
     
     // 3. Возвращаемся в рабочий режим
     // current_state = SystemState::STABILIZING;
@@ -398,11 +401,13 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
     float weather_factor = calculateWeatherFactor(outdoor_temp);
     
     // 2. Устанавливаем стартовую уставку: SH_min + (SH_max - SH_min) * weather_factor
-    adaptive.SH_opt = config.min_superheat + (config.max_superheat - config.min_superheat) * weather_factor;
-    config.target_superheat = adaptive.SH_opt; // Синхронизируем
-    pid_superheat.setpoint = config.target_superheat;
-    
-    Serial.println("🔄 Сброс адаптивной уставки: " + String(adaptive.SH_opt, 1) + "°C (weather factor: " + String(weather_factor, 2) + ")");
+    float SH_wf = config.min_superheat + (config.max_superheat - config.min_superheat) * weather_factor;
+    // config.target_superheat = adaptive.SH_opt; // Синхронизируем
+    // pid_superheat.setpoint = config.target_superheat;
+
+    setTargetSuperheat(SH_wf);
+
+    Serial.println("🔄 Сброс адаптивной уставки: " + String(SH_wf, 1) + "°C (weather factor: " + String(weather_factor, 2) + ")");
 }
 
 bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output) {
@@ -445,8 +450,24 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         float dt = (now - prev_time) / 1000.0f;
         sh_rate = (current_sh - prev_sh) / dt;
         
+        // Начинаем отслеживать максимум при нормальной скорости
+        if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
+            tracking_max_sh = true;
+            max_sh_before_drop = current_sh;
+        }
+        
+        // Обновляем максимум если SH растет
+        if (tracking_max_sh && current_sh > max_sh_before_drop) {
+            max_sh_before_drop = current_sh;
+        }
+        
+        // Сбрасываем отслеживание при начале падения
+        if (sh_rate < -0.05f) { // Начало падения
+            tracking_max_sh = false;
+        }
+
         // 2. Предсказание на 60 секунды вперед
-        predicted_sh = current_sh + sh_rate * 60.0f; //* 300.0f; // 5 минут = 300 секунд
+        predicted_sh = current_sh + sh_rate * 60.0f; //
         
         // 3. Авария по скорости - переход в режим адаптации
         // а) Падает быстро И предсказание опасно
@@ -458,10 +479,26 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
             prev_sh = current_sh;
             prev_time = now;
 
-            Serial.println("🔄 Переход в режим адаптации SH");
-            current_state = SystemState::ADAPTING;
-            state_start_time = millis();
+            if (max_sh_before_drop > 0) {
+                // Новая уставка = максимум перед падением - 1°C
+                float new_target = max_sh_before_drop - 0.2f; // - 1.0f;
+                // new_target = max(new_target, config.min_superheat + 1.0f); // Минимум +1
+                
+                setTargetSuperheat(new_target);
 
+                output.status_message += ", новая цель=" + String(new_target, 1) + "°C";
+                Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
+                              "°C, новая цель=" + String(new_target, 1) + "°C");
+                
+                // Сброс для следующего цикла
+                max_sh_before_drop = 0;
+
+            } else { // @todo на удаление. когда не определился максимальный суперперегрев. вероятность == 0 
+
+                Serial.println("🔄 Переход в режим адаптации SH");
+                current_state = SystemState::ADAPTING;
+                state_start_time = millis();
+            }
             return true;
         }
         
@@ -488,8 +525,9 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
 void EEVController::handleSafety(const SensorData& sensors, ControlOutput& output) {
     output.adaptive_target_sh = adaptive.SH_opt;
     
-    // В аварийной ситуации закрываем EEV
-    int safety_correction = 50;
+    // @todo может стоит заменить на точное значение = 250 вместо перемещения +50
+    // В аварийной ситуации закрываем EEV 
+    int safety_correction = 30;
     
     // Проверяем границы
     int new_pos = current_eev_position + safety_correction;
