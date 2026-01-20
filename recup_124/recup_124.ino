@@ -229,25 +229,13 @@ EEVController eev_controller;
 ControlOutput eev_control;
 // Данные с датчиков
 SensorData sensors;
-// SensorData sensors = {
-//     .evaporator_out = 0.0f,
-//     .refrigerant_out = 0.0f,
-//     .condenser_temp = 0.0f,
-//     .supply_air = 0.0f,
-//     .compressor_rpm = 0,
-//     .compressor_running = false,
-//     .system_enabled = false,
-//     .mode = 1,
-//     .target_temp = 00.0f,
-//     .outdoor_temp = 00.0f
-// };
 
 #define MEGA_RESET_PIN 21
 //#define FORMAT_SPIFFS_IF_FAILED true
 HTTPClient http;
 GyverPID regulator(0.1, 0.1, 0.1, 1000);
 GyverPID regulator_T6(0.1, 0.1, 0.1, 1000);
-GyverPID regulator_EEV(0.1, 0.1, 0.1, 1000);  // PID для EEV
+
 
 //==BLE =========================================================
 #include <BLEDevice.h>
@@ -438,15 +426,6 @@ void setup() {
   regulator.setpoint = T_goal;                     // сообщаем регуляTору TемпераTуру, коTорую он должен поддерживаTь
   regulator.setLimits(F1_min, F1_max); 
 
-  // === НАСТРОЙКА PID ДЛЯ EEV ===
-
-  regulator_EEV.setpoint = target_temp_diff;
-  regulator_EEV.setDirection(NORMAL); // Инверсное управление
-  regulator_EEV.setLimits(eev_min_position, eev_max_position);
-  regulator_EEV.Kp = 8.0;
-  regulator_EEV.Ki = 0.2;    
-  regulator_EEV.Kd = 1.0;
-
 // Инициализация EEV контроллера
     eev_controller.initialize();
     
@@ -499,52 +478,19 @@ void loop() {
 
 
       if (is_comp1 && !Flag_OttaikaON) {  // Синхронный компрессор инверTорный
-        if (startREG) {
+        
+        // ПРОВЕРКа СОСТОЯНИЯ EEV КОНТРОЛЛЕРА:
+        if (startREG && eev_controller.isCompressorAllowedToChange(sensors) ) {
 
           counter_Comp1 += 1;
 
           regulator.input = st6;
-
-          // Адаптивные ограничения оборотов по перегреву притока
-          int adaptive_max = F1_max; // обычно 85
-          int adaptive_min = F1_min; // обычно 30
-          
-          float temp_error = st6 - T_goal; // перегрев притока
-          
-          // // Сильный перегрев > +3°C - резко ограничиваем
-          // if (temp_error > 3.0) {
-          //     adaptive_max = F1_min + 5;  // макс 35 Гц
-          //     Serial.println("⚠️ Сильный перегрев! Ограничение 35 Гц");
-          // }
-          // // Умеренный перегрев +1.5°C до +3°C - плавное снижение
-          // else if (temp_error > 1.5) {
-          //     adaptive_max = F1_min + 15; // макс 45 Гц
-          //     Serial.println("⚠️ Перегрев! Ограничение 45 Гц");
-          // }
-          // // Нормальный режим +0.5°C до +1.5°C - стандартные пределы
-          // else if (temp_error > 0.5) {
-          //     adaptive_max = F1_max - 10; // макс 75 Гц
-          // }
-          // // Недогрев < -2°C - повышаем минимальные обороты
-          // else if (temp_error < -2.0) {
-          //     adaptive_min = 40; // мин 40 Гц для быстрого прогрева
-          // }
-          
-          // // Применяем адаптивные ограничения к регулятору
-          // regulator.setLimits(adaptive_min, adaptive_max);
-
+         
           HZ1 = regulator.getResult();
-            if (HZ1 > 100) {
-              HZ1 = 100;
-            }
-
-          // Плавный останов при достижении температуры (только в режиме нагрева)
-          // if (modeHP == 1 && st6 >= T_goal + 0.3 && currentHz1 > F1_min) {
-          //     // Плавно снижаем до минимальных оборотов вместо резкой остановки
-          //     HZ1 = max(F1_min, currentHz1 - 1); // плавное снижение на 1 Гц/цикл
-          //     Serial.println("🎯 Достигнута цель! Плавное снижение оборотов");
-          // }
-          
+          if (HZ1 > 100) {
+            HZ1 = 100;
+          }
+         
           if (modeHP == 2 && st6 < T_goal && currentHz1 == 0) { 
             HZ1 = 0;
           }  // 

@@ -5,10 +5,17 @@
 const EEVController::StartupPoint EEVController::startup_table[6] = {
     {0,   12.0, 190},
     {30,  10.3, 170},
-    {60,  8.7,  130},
-    {120, 7.8,  100},
-    {180, 7.4,  80},
-    {240, 7.0,  70}
+    {60,  9.5,  140},
+    {90,  9.0,  120},
+    {110, 8.5,  110},
+    {120, 8.0,  100}
+    
+    // {0,   12.0, 190},
+    // {30,  10.3, 170},
+    // {60,  8.7,  130},
+    // {120, 7.8,  100},
+    // {180, 7.4,  80},
+    // {240, 7.0,  70}
 };
 
 // Конструктор
@@ -29,7 +36,7 @@ EEVController::EEVController() {
     config.eev_max = 250;
     config.eev_max_step = 10;
     config.compressor_delay = 15;
-    config.idle_eev_position = 200; // EEV наполовину открыт в idle
+    config.idle_eev_position = 200; // EEV приоткрыт (250 закрыт. если точно закрыть то надо до 500)
     config.adaptation_time_ms = 60000; // 1 минута адаптации
     config.load_change_threshold = 20; // 20% изменение нагрузки
     
@@ -39,19 +46,21 @@ EEVController::EEVController() {
     adaptive.last_load_change = millis();
     
     // PID параметры по умолчанию
-    pid_superheat.kp = 2.0f;
-    pid_superheat.ki = 0.02f;
-    pid_superheat.kd = 0.4f;
-    pid_superheat.integral = 0.0f;
-    pid_superheat.last_error = 0.0f;
-    pid_superheat.last_update = millis();
+    pid_superheat.setpoint = config.target_superheat; // Целевое значение
+    pid_superheat.Kp = 1.5f;    // Пропорциональный
+    pid_superheat.Ki = 0.005f;   // Интегральный  
+    pid_superheat.Kd = 0.01f;    // Дифференциальный
+    // pid_superheat.setMode(ON_RATE);    // Дискретный режим/ это ошибка нужен ON_ERROR
+    pid_superheat.setDirection(REVERSE); // обатное регулирование
+    pid_superheat.setLimits(-config.eev_max_step, config.eev_max_step);
+    pid_superheat.setDt(7000); // Время дискретизации 5сек так как вызов регулятора 1р в 5 секунд в методе WorkERV()
     
-    pid_condenser.kp = 1.0f;
-    pid_condenser.ki = 0.02f;
-    pid_condenser.kd = 0.3f;
-    pid_condenser.integral = 0.0f;
-    pid_condenser.last_error = 0.0f;
-    pid_condenser.last_update = millis();
+    // pid_condenser.kp = 1.0f;
+    // pid_condenser.ki = 0.02f;
+    // pid_condenser.kd = 0.3f;
+    // pid_condenser.integral = 0.0f;
+    // pid_condenser.last_error = 0.0f;
+    // pid_condenser.last_update = millis();
 }
 
 // Инициализация
@@ -62,8 +71,8 @@ void EEVController::initialize() {
     current_eev_position = config.idle_eev_position;
     
     // Сброс интегралов PID
-    pid_superheat.integral = 0.0f;
-    pid_condenser.integral = 0.0f;
+    // pid_superheat.integral = 0.0f;
+    // pid_condenser.integral = 0.0f;
     
     Serial.println("✅ EEVController: Инициализирован в состоянии IDLE");
 }
@@ -94,8 +103,9 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
         output.safety_triggered = true;
         if (current_state != SystemState::ADAPTING) {
             handleSafety(sensors, output);
+            return;
         }
-        return;
+        // return; - перенес выше чтобы от
     }
     
     // Обработка по текущему состоянию
@@ -212,8 +222,8 @@ void EEVController::handleIdle(const SensorData& sensors, ControlOutput& output)
         output.status_message = "Запуск системы...";
         
         // Сброс интегралов PID при старте
-        pid_superheat.integral = 0.0f;
-        pid_condenser.integral = 0.0f;
+        // pid_superheat.integral = 0.0f;
+        // pid_condenser.integral = 0.0f;
     } else {
         output.status_message = "Ожидание (компрессор выключен)";
     }
@@ -273,8 +283,8 @@ void EEVController::handleStartup(const SensorData& sensors, ControlOutput& outp
                                ", SH→" + String(point->target_sh, 1) + "°C";
     }
     
-    // Переход к стабилизации через 5 минут
-    if (runtime > 300 && sensors.compressor_rpm > 0) {
+    // Переход к стабилизации через 3 минуты
+    if (runtime > 180 && sensors.compressor_rpm > 0) {
         current_state = SystemState::STABILIZING;
         state_start_time = millis();
         output.status_message = "✅ Запуск завершен, переход к стабилизации";
@@ -302,11 +312,7 @@ void EEVController::handleRunning(const SensorData& sensors, ControlOutput& outp
         if (millis() - state_start_time > 30000) {
             current_state = SystemState::RUNNING;
             output.status_message = "✅ Система стабилизирована, переход к PID";
-            
-            // Если были в ADAPTING, возвращаемся в RUNNING
-            if (current_state == SystemState::ADAPTING) {
-                output.status_message = "✅ Адаптация завершена, SH_opt = " + String(adaptive.SH_opt, 1) + "°C";
-            }
+           
         } else {
             output.status_message = "Стабилизация...";
             return;
@@ -348,7 +354,14 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
     output.adaptive_target_sh = adaptive.SH_opt;
     
     unsigned long adaptation_time = millis() - state_start_time;
-    
+
+    // при включении режима закрываем EEV для защиты (+15 шагов)
+    if (adaptation_time < 100) {
+        output.eev_correction = 15;
+        output.status_message = "🔄 Адаптация: 🛡️ Закрытие EEV +15 для защиты";
+        return;
+    }
+
     // 1. Первые 60 секунд после аварии - адаптация
     if (adaptation_time < config.adaptation_time_ms) {
         // Ждем стабилизации системы
@@ -368,12 +381,13 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
     // Устанавливаем новую уставку
     adaptive.SH_opt = new_SH_opt;
     config.target_superheat = new_SH_opt; // Обновляем и основную уставку
+    pid_superheat.setpoint = config.target_superheat;
     
     // 3. Возвращаемся в рабочий режим
     // current_state = SystemState::STABILIZING;
     current_state = SystemState::RUNNING;
     state_start_time = millis();
-    
+        
     output.status_message = "✅ Новая уставка SH: " + String(adaptive.SH_opt, 1) + "°C";
     Serial.println("🔄 Адаптация завершена. SH_opt = " + String(adaptive.SH_opt, 1) + "°C");
 }
@@ -386,6 +400,7 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
     // 2. Устанавливаем стартовую уставку: SH_min + (SH_max - SH_min) * weather_factor
     adaptive.SH_opt = config.min_superheat + (config.max_superheat - config.min_superheat) * weather_factor;
     config.target_superheat = adaptive.SH_opt; // Синхронизируем
+    pid_superheat.setpoint = config.target_superheat;
     
     Serial.println("🔄 Сброс адаптивной уставки: " + String(adaptive.SH_opt, 1) + "°C (weather factor: " + String(weather_factor, 2) + ")");
 }
@@ -406,35 +421,47 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         return false;
     }
     
-    // Игнорировать первые 120 секунд после перехода в STARTUP
+    // Игнорировать первые 60 секунд после перехода в STARTUP
     if (current_state == SystemState::STARTUP) {
         static unsigned long startup_safety_delay = 0;
         if (startup_safety_delay == 0) {
             startup_safety_delay = millis();
         }
         
-        if (millis() - startup_safety_delay < 120000) { // 120 секунд
+        if (millis() - startup_safety_delay < 60000) { // 60 секунд
             return false;
         }
     }
+
+    // 4. Экстренная авария по абсолютному значению
+    if (current_sh <= 3.0f) {
+        output.status_message = "⚠️ Критический SH: " + String(current_sh, 1) + "°C";
+        return true;
+    }
+
 
     // 1. Расчет скорости изменения SH
     if (prev_time > 0 && now - prev_time > 200) { // Минимум 200 мс
         float dt = (now - prev_time) / 1000.0f;
         sh_rate = (current_sh - prev_sh) / dt;
         
-        // 2. Предсказание на 3 секунды вперед
+        // 2. Предсказание на 60 секунды вперед
         predicted_sh = current_sh + sh_rate * 60.0f; //* 300.0f; // 5 минут = 300 секунд
         
-        // 3. Авария если:
+        // 3. Авария по скорости - переход в режим адаптации
         // а) Падает быстро И предсказание опасно
         // б) Или уже опасно низкий
         if (sh_rate < -0.05f && predicted_sh < 3.0f) {
             output.status_message = "⚠️ Опасная тенденция SH: " + 
                                   String(current_sh, 1) + "°C → " + 
-                                  String(predicted_sh, 1) + "°C через 3 сек";
+                                  String(predicted_sh, 1) + "°C через 60 сек";
             prev_sh = current_sh;
             prev_time = now;
+
+            Serial.println("🔄 Переход в режим адаптации SH");
+            current_state = SystemState::ADAPTING;
+            state_start_time = millis();
+
             return true;
         }
         
@@ -445,33 +472,8 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         prev_sh = current_sh;
         prev_time = now;
     }
-    
-    // 4. Экстренная авария по абсолютному значению
-    if (current_sh <= 3.0f) {
-        output.status_message = "⚠️ Критический SH: " + String(current_sh, 1) + "°C";
-        return true;
-    }
-    
-    // 5. Если авария по скорости - переход в режим адаптации
-    if (sh_rate < -0.05f && predicted_sh < 3.0f) {
-        // Вместо перехода в SAFETY_HOLD сразу, переходим в ADAPTING
-        if (current_state != SystemState::ADAPTING) {
-            current_state = SystemState::ADAPTING;
-            state_start_time = millis();
-            
-            // Закрываем EEV для защиты (+10 шагов)
-            int safety_correction = 10;
-            int new_pos = current_eev_position + safety_correction;
-            if (new_pos <= config.eev_max) {
-                output.eev_correction = safety_correction;
-            }
-            
-            output.status_message = "🔄 Адаптация после опасного падения SH";
-            Serial.println("🔄 Переход в режим адаптации SH");
-            return true;
-        }
-    }
-    
+      
+  
     // 6. Опасная температура конденсатора 
     if (sensors.condenser_temp >= config.condenser_limit) {
         output.status_message = "⚠️ Опасная Tконд: " + 
@@ -487,7 +489,7 @@ void EEVController::handleSafety(const SensorData& sensors, ControlOutput& outpu
     output.adaptive_target_sh = adaptive.SH_opt;
     
     // В аварийной ситуации закрываем EEV
-    int safety_correction = 30;
+    int safety_correction = 50;
     
     // Проверяем границы
     int new_pos = current_eev_position + safety_correction;
@@ -562,154 +564,47 @@ void EEVController::handleSafetyHold(const SensorData& sensors, ControlOutput& o
 // Применение PID регулирования (обновлено для работы с адаптивной уставкой)
 void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
     float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
+    // Фильтрация входного сигнала
+    // Экспоненциальное сглаживание перегрева
+    // static float filtered_superheat = 0.7 * filtered_superheat + 0.3 * current_sh;
+    // Используем filtered_superheat в ПИД вместо raw значения
+   
+    // ============ ИСПОЛЬЗУЕМ GyverPID ============
+    // 1. Установить текущее значение
+    pid_superheat.input = current_sh; // filtered_superheat; //current_sh;
     
-    output.adaptive_target_sh = adaptive.SH_opt;
+    // 2. Получить результат (уже ограниченный)
+    float pid_output = pid_superheat.getResult();
     
-    // Обновляем PID для суперперегрева
-    unsigned long now = millis();
-    float dt = (now - pid_superheat.last_update) / 1000.0f;
+    // 3. Преобразовать в целое (округление)
+    int correction = (int)round(pid_output);
     
-    if (dt > 0) {
-        //  float error = adaptive.SH_opt - current_sh; // Используем адаптивную уставку
-        //  float error = current_sh - adaptive.SH_opt; // инверсия
-         int direction = -1; // 1 = прямое, -1 = обратное
-         float error = (adaptive.SH_opt - current_sh) * direction;
-
-        // 1. Сброс интеграла при изменении знака ошибки
-        static float last_error_sign = 0;
-        float error_sign = (error > 0) ? 1.0f : (error < 0) ? -1.0f : 0.0f;
+    // 4. Проверить минимальный шаг
+    if (abs(correction) >= 1) {
+        output.eev_correction = correction;
+        output.status_message = "PID: SH=" + String(current_sh, 1) + 
+                                "°C, корр=" + String(correction) +
+                                " (цель=" + String(pid_superheat.setpoint, 1) + "°C)";
         
-        if (last_error_sign != 0 && error_sign != 0 && 
-            last_error_sign != error_sign) {
-            // Ошибка сменила знак - сбросить часть интеграла
-            pid_superheat.integral *= 0.3f;
-        }
-        last_error_sign = error_sign;
-
-        // Пропорциональная составляющая
-        float p = pid_superheat.kp * error;
+        // Логирование
+        Serial.print("PID: SH="); Serial.print(current_sh, 1);
+        Serial.print("°C, цель="); Serial.print(pid_superheat.setpoint, 1);
+        Serial.print("°C, корр="); Serial.print(correction);
+        Serial.print(", eev="); Serial.print(current_eev_position);
+        Serial.print("→"); Serial.print(current_eev_position + correction);
         
-        // Интегральная составляющая
-        pid_superheat.integral += pid_superheat.ki * error * dt;
-        pid_superheat.integral = constrain(pid_superheat.integral, -10.0f, 10.0f);
-        
-        // Дифференциальная составляющая
-        float d = 0;
-        if (dt > 0.1f) { // Минимальный интервал для дифференцирования
-            d = pid_superheat.kd * (error - pid_superheat.last_error) / dt;
-            pid_superheat.last_error = error;
-        }
-        
-        // Суммарный выход
-        float output_pid = p + pid_superheat.integral + d;
-        
-        // Преобразуем в шаги EEV
-        int correction = (int)output_pid;
-        correction = constrain(correction, -config.eev_max_step, config.eev_max_step);
-        
-        // Применяем только если достаточно большое
-        if (abs(correction) >= 1) {
-            output.eev_correction = correction;
-            output.status_message = "PID: SH=" + String(current_sh, 1) + 
-                                   "°C, корр=" + String(correction) +
-                                   " (цель=" + String(adaptive.SH_opt, 1) + "°C)";
-            // Логирование для отладки
-            Serial.print("PID: SH="); Serial.print(current_sh, 1);
-            Serial.print("°C, цель="); Serial.print(adaptive.SH_opt, 1);
-            Serial.print("°C, ошибка="); Serial.print(error, 2);
-            Serial.print(", корр="); Serial.print(correction);
-            Serial.print(", eev="); Serial.print(current_eev_position);
-            Serial.print("→"); Serial.print(current_eev_position + correction);
-            Serial.print(", P="); Serial.print(p, 1);
-            Serial.print(", I="); Serial.print(pid_superheat.integral, 1);
-            Serial.print(", D="); Serial.println(d, 1);                       
-        }
-        
-        pid_superheat.last_update = now;
+    } else {
+        output.status_message = "PID: стабильно SH=" + String(current_sh, 1) + "°C" +  
+                                " (цель=" + String(pid_superheat.setpoint, 1) + "°C)";
     }
     
     // Дополнительная коррекция при низких оборотах компрессора
-    if (sensors.compressor_rpm <= 45 && sensors.mode == 1) {
-        output.eev_correction += 2; // Закрываем EEV
-        output.status_message += " (низкие RPM)";
-    }
+    // if (sensors.compressor_rpm <= 45 && sensors.mode == 1) {
+    //     output.eev_correction += 2; // Закрываем EEV
+    //     output.status_message += " (низкие RPM)";
+    // }
 }
 
-// void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
-//     float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
-    
-//     output.adaptive_target_sh = adaptive.SH_opt;
-    
-//     unsigned long now = millis();
-//     float dt = (now - pid_superheat.last_update) / 1000.0f;
-    
-//     if (dt > 0 && dt < 10.0f) { // Добавить верхний предел dt
-//         // Правильная формула (ваша работает):
-//         int direction = -1;
-//         float error = (adaptive.SH_opt - current_sh) * direction;
-        
-//         // ========== ИСПРАВЛЕНИЯ ==========
-        
-//         // 1. Сброс интеграла при изменении знака ошибки
-//         static float last_error_sign = 0;
-//         float error_sign = (error > 0) ? 1.0f : (error < 0) ? -1.0f : 0.0f;
-        
-//         if (last_error_sign != 0 && error_sign != 0 && 
-//             last_error_sign != error_sign) {
-//             // Ошибка сменила знак - сбросить часть интеграла
-//             pid_superheat.integral *= 0.3f;
-//         }
-//         last_error_sign = error_sign;
-        
-//         // 2. Меньшие коэффициенты
-//         float p = pid_superheat.kp * error;
-        
-//         // 3. Меньший интегральный коэффициент
-//         pid_superheat.integral += pid_superheat.ki * 0.5f * error * dt; // Уменьшить
-        
-//         // 4. Сильное ограничение интеграла
-//         pid_superheat.integral = constrain(pid_superheat.integral, -5.0f, 5.0f);
-        
-//         // 5. Дифференциальная
-//         float d = 0;
-//         if (dt > 0.1f && dt < 2.0f) {
-//             d = pid_superheat.kd * (error - pid_superheat.last_error) / dt;
-//             pid_superheat.last_error = error;
-//         }
-        
-//         // 6. Сумма с весами
-//         float output_pid = p + pid_superheat.integral + d * 0.5f;
-        
-//         // 7. Преобразование
-//         int correction = (int)output_pid;
-//         correction = constrain(correction, -config.eev_max_step, config.eev_max_step);
-        
-//         // 8. Мертвая зона ±0.3°C
-//         // if (abs(error) < 0.3f && abs(correction) < 3) {
-//         //     correction = 0;
-//         //     output.status_message = "PID: в мертвой зоне";
-//         // }
-        
-//         // 9. Применение
-//         if (abs(correction) >= 1) {
-//             output.eev_correction = correction;
-            
-//             // Логирование
-//             Serial.print("PID: SH="); Serial.print(current_sh, 1);
-//             Serial.print("°, цель="); Serial.print(adaptive.SH_opt, 1);
-//             Serial.print("°, err="); Serial.print(error, 2);
-//             Serial.print(", P="); Serial.print(p, 2);
-//             Serial.print(", I="); Serial.print(pid_superheat.integral, 2);
-//             Serial.print(", D="); Serial.print(d, 2);
-//             Serial.print(", sum="); Serial.print(output_pid, 2);
-//             Serial.print(", корр="); Serial.print(correction);
-//             Serial.print(", eev="); Serial.print(current_eev_position);
-//             Serial.print("→"); Serial.println(current_eev_position + correction);
-//         }
-        
-//         pid_superheat.last_update = now;
-//     }
-// }
 
 // Установка значений нагрузки (вызывается из основного кода)
 void EEVController::setLoadValues(float airflow_percent, int compressor_rpm, float delta_T) {
@@ -722,6 +617,7 @@ void EEVController::setLoadValues(float airflow_percent, int compressor_rpm, flo
 void EEVController::setTargetSuperheat(float sh) {
     adaptive.SH_opt = sh; // Синхронизируем адаптивную уставку
     config.target_superheat = constrain(sh, 4.0f, 15.0f);
+    pid_superheat.setpoint = config.target_superheat; // Обновить PID
 }
 
 void EEVController::setLimits(int min_pos, int max_pos, int max_step) {
@@ -736,9 +632,9 @@ void EEVController::setIdlePosition(int position) {
 }
 
 void EEVController::setPIDParams(float kp, float ki, float kd) {
-    pid_superheat.kp = kp;
-    pid_superheat.ki = ki;
-    pid_superheat.kd = kd;
+    pid_superheat.Kp = kp;
+    pid_superheat.Ki = ki;
+    pid_superheat.Kd = kd;
 }
 
 // Методы управления состоянием (добавлен resetToIdle)
@@ -752,8 +648,8 @@ void EEVController::resetToIdle() {
     current_eev_position = config.idle_eev_position;
     
     // Сброс интегралов PID
-    pid_superheat.integral = 0.0f;
-    pid_condenser.integral = 0.0f;
+    // pid_superheat.integral = 0.0f;
+    // pid_condenser.integral = 0.0f;
 }
 
 void EEVController::forceState(SystemState new_state) {
@@ -781,15 +677,19 @@ void EEVController::calculateSuperheat(const SensorData& sensors, float& sh) con
 
 bool EEVController::isCompressorAllowedToChange(const SensorData& sensors) const {
     // В IDLE и SAFETY_HOLD изменения компрессора не разрешены
-    if (current_state == SystemState::IDLE || 
+    if (
+        // current_state == SystemState::IDLE || 
         current_state == SystemState::SAFETY_HOLD ||
+        current_state == SystemState::ADAPTING ||
         current_state == SystemState::FAULT) {
         return false;
     }
     
-    // Проверка времени с последней коррекции EEV
-    if (millis() - last_correction_time < config.compressor_delay * 1000) {
-        return false;
+    if (current_state == SystemState::RUNNING ) {
+        // Проверка времени с последней коррекции EEV
+        if (millis() - last_correction_time < config.compressor_delay * 1000) {
+            return false;
+        }
     }
     
     return true;

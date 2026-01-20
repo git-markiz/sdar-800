@@ -4,6 +4,9 @@
 
 #include <Arduino.h>
 
+#include "GyverPID.h"
+
+
 // Перечисление состояний системы
 enum class SystemState {
     IDLE,           // Ожидание (компрессор выключен)
@@ -61,14 +64,8 @@ private:
     };
     
     static const StartupPoint startup_table[6];
-    
-    // PID параметры
-    struct PIDParams {
-        float kp, ki, kd;
-        float integral;
-        float last_error;
-        unsigned long last_update;
-    } pid_superheat, pid_condenser;
+
+    GyverPID pid_superheat; // , pid_condenser;
     
     // Конфигурация
     struct Config {
