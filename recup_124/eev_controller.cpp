@@ -1,7 +1,13 @@
+// @todo прийти к схеме:
+// запуск - стабилизация -(опасность)- адаптация -(возврат)- стабилизация. из любого состояния выход в fault и в idle
+// стабилизация - работа пид для поддержания SH. при опасных отклонениях переход в адаптацию
+// адаптация - анализ трендов и выбор позиции EEV в котором было норм. при нормализации трендов изменение уставки и переход в стабилизацию
+// 
 // eev_controller.cpp - Реализация инкапсулированного контроллера EEV
 #include "eev_controller.h"
 
 // Таблица безопасного запуска
+// @todo как вариант 5минутный старт на 125 но можно "хлебнуть компрессором" 
 const EEVController::StartupPoint EEVController::startup_table[6] = {
     {0,   12.0, 190},
     {30,  10.3, 170},
@@ -52,9 +58,9 @@ EEVController::EEVController() {
 
     // PID параметры по умолчанию
     pid_superheat.setpoint = config.target_superheat; // Целевое значение
-    pid_superheat.Kp = 1.5f;    // Пропорциональный
-    pid_superheat.Ki = 0.005f;   // Интегральный  
-    pid_superheat.Kd = 0.01f;    // Дифференциальный
+    pid_superheat.Kp = 1.0f;    // Пропорциональный
+    pid_superheat.Ki = 0; //0.0005f;   // Интегральный  
+    pid_superheat.Kd = 0; //0.01f;    // Дифференциальный
     // pid_superheat.setMode(ON_RATE);    // Дискретный режим/ это ошибка нужен ON_ERROR
     pid_superheat.setDirection(REVERSE); // обатное регулирование
     pid_superheat.setLimits(-config.eev_max_step, config.eev_max_step);
@@ -170,13 +176,10 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
 // Проверка условий для перехода в IDLE
 bool EEVController::shouldTransitionToIdle(const SensorData& sensors) {
     // Условия для перехода в IDLE:
-    // 1. Система выключена
-    if (!sensors.system_enabled) {
-        return true;
-    }
-    
-    // 2. Компрессор не работает
-    if (!sensors.compressor_running || sensors.compressor_rpm <= 0) {
+
+    // 1. Система выключена или 2. Компрессор не работает
+    if (!sensors.system_enabled || !sensors.compressor_running || sensors.compressor_rpm <= 0) {
+        adaptive.SH_opt = config.target_superheat; // сброс уставки на дефолтную
         return true;
     }
     
@@ -253,6 +256,7 @@ void EEVController::moveToIdlePosition(ControlOutput& output) {
 
 // Обработка фазы запуска (обновленная)
 void EEVController::handleStartup(const SensorData& sensors, ControlOutput& output) {
+    // adaptive.SH_opt = config.target_superheat;
     output.adaptive_target_sh = adaptive.SH_opt;
     
     // Проверка, не вернулись ли мы в IDLE
@@ -402,8 +406,6 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
     
     // 2. Устанавливаем стартовую уставку: SH_min + (SH_max - SH_min) * weather_factor
     float SH_wf = config.min_superheat + (config.max_superheat - config.min_superheat) * weather_factor;
-    // config.target_superheat = adaptive.SH_opt; // Синхронизируем
-    // pid_superheat.setpoint = config.target_superheat;
 
     setTargetSuperheat(SH_wf);
 
@@ -428,13 +430,9 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
     
     // Игнорировать первые 60 секунд после перехода в STARTUP
     if (current_state == SystemState::STARTUP) {
-        static unsigned long startup_safety_delay = 0;
-        if (startup_safety_delay == 0) {
-            startup_safety_delay = millis();
-        }
-        
-        if (millis() - startup_safety_delay < 60000) { // 60 секунд
-            return false;
+        unsigned long startup_time = millis() - system_start_time;
+        if (startup_time < 120000) {
+            return false; // Игнорировать проверки первые 120 секунд
         }
     }
 
@@ -446,10 +444,12 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
 
 
     // 1. Расчет скорости изменения SH
-    if (prev_time > 0 && now - prev_time > 200) { // Минимум 200 мс
+    if (prev_time > 0 && now - prev_time > 5000) { // Минимум 5с
         float dt = (now - prev_time) / 1000.0f;
         sh_rate = (current_sh - prev_sh) / dt;
         
+        // @todo с максимумом перед падениемполусается не очень из-за перегрева
+        // как вариант брать пониженное и в адаптации к нему приходить
         // Начинаем отслеживать максимум при нормальной скорости
         if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
             tracking_max_sh = true;
@@ -479,7 +479,7 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
             prev_sh = current_sh;
             prev_time = now;
 
-            if (max_sh_before_drop > 0) {
+            if (0 && max_sh_before_drop > 0) {
                 // Новая уставка = максимум перед падением - 1°C
                 float new_target = max_sh_before_drop - 0.2f; // - 1.0f;
                 // new_target = max(new_target, config.min_superheat + 1.0f); // Минимум +1
@@ -570,11 +570,11 @@ void EEVController::handleSafetyHold(const SensorData& sensors, ControlOutput& o
     bool system_ok = sensors.system_enabled && sensors.compressor_running;
     
     if (sh_ok && condenser_ok && system_ok) {
-        current_state = SystemState::ADAPTING;
+        current_state = SystemState::RUNNING;
         state_start_time = millis();
         
-        output.status_message = "🔄 Выход из SAFETY_HOLD → ADAPTING";
-        Serial.println("🔄 EEV: Выход из защиты, переход в адаптацию");
+        output.status_message = "🔄 Выход из SAFETY_HOLD → RUNNING";
+        Serial.println("🔄 EEV: Выход из SAFETY_HOLD → RUNNING");
  
         // output.status_message = "✅ Выход из SAFETY_HOLD, перезапуск системы";
         // Serial.println("✅ EEVController: Выход из SAFETY_HOLD, SH=" + 
@@ -653,9 +653,8 @@ void EEVController::setLoadValues(float airflow_percent, int compressor_rpm, flo
 
 // Конфигурационные методы (добавлен setIdlePosition)
 void EEVController::setTargetSuperheat(float sh) {
-    adaptive.SH_opt = sh; // Синхронизируем адаптивную уставку
-    config.target_superheat = constrain(sh, 4.0f, 15.0f);
-    pid_superheat.setpoint = config.target_superheat; // Обновить PID
+    adaptive.SH_opt = constrain(sh, 4.0f, 15.0f);
+    pid_superheat.setpoint = adaptive.SH_opt; // Обновить PID // config.target_superheat; 
 }
 
 void EEVController::setLimits(int min_pos, int max_pos, int max_step) {
