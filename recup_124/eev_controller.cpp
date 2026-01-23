@@ -58,13 +58,13 @@ EEVController::EEVController() {
 
     // PID параметры по умолчанию
     pid_superheat.setpoint = config.target_superheat; // Целевое значение
-    pid_superheat.Kp = 1.0f;    // Пропорциональный
+    pid_superheat.Kp = 0.5f;    // Пропорциональный
     pid_superheat.Ki = 0; //0.0005f;   // Интегральный  
     pid_superheat.Kd = 0; //0.01f;    // Дифференциальный
     // pid_superheat.setMode(ON_RATE);    // Дискретный режим/ это ошибка нужен ON_ERROR
     pid_superheat.setDirection(REVERSE); // обатное регулирование
     pid_superheat.setLimits(-config.eev_max_step, config.eev_max_step);
-    pid_superheat.setDt(1000); // Время дискретизации 1сек так как вызов регулятора 1р в 5 секунд в методе WorkERV()
+    pid_superheat.setDt(5000); // Время дискретизации 1сек так как вызов регулятора 1р в 5 секунд в методе WorkERV()
     
     // pid_condenser.kp = 1.0f;
     // pid_condenser.ki = 0.02f;
@@ -388,7 +388,7 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
     // new_SH_opt = max(new_SH_opt, config.min_superheat);
     
     // Устанавливаем новую уставку
-    setTargetSuperheat(new_SH_opt);
+    adaptive.SH_opt = calculateBaseTargetSH(new_SH_opt, (float)sensors.compressor_rpm);
     
     // 3. Возвращаемся в рабочий режим
     // current_state = SystemState::STABILIZING;
@@ -408,7 +408,7 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
     float SH_wf = config.min_superheat + (config.max_superheat - config.min_superheat) * weather_factor;
 
     setTargetSuperheat(SH_wf);
-
+    
     Serial.println("🔄 Сброс адаптивной уставки: " + String(SH_wf, 1) + "°C (weather factor: " + String(weather_factor, 2) + ")");
 }
 
@@ -484,11 +484,11 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
                 float new_target = max_sh_before_drop - 0.2f; // - 1.0f;
                 // new_target = max(new_target, config.min_superheat + 1.0f); // Минимум +1
                 
-                setTargetSuperheat(new_target);
+                adaptive.SH_opt = calculateBaseTargetSH(new_target, (float)sensors.compressor_rpm);
 
-                output.status_message += ", новая цель=" + String(new_target, 1) + "°C";
+                output.status_message += ", новая база=" + String(adaptive.SH_opt, 1) + "°C";
                 Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
-                              "°C, новая цель=" + String(new_target, 1) + "°C");
+                              "°C, новая база=" + String(adaptive.SH_opt, 1) + "°C");
                 
                 // Сброс для следующего цикла
                 max_sh_before_drop = 0;
@@ -602,11 +602,14 @@ void EEVController::handleSafetyHold(const SensorData& sensors, ControlOutput& o
 // Применение PID регулирования (обновлено для работы с адаптивной уставкой)
 void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
     float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
-    // Фильтрация входного сигнала
+    // @todo Фильтрация входного сигнала
     // Экспоненциальное сглаживание перегрева
     // static float filtered_superheat = 0.7 * filtered_superheat + 0.3 * current_sh;
     // Используем filtered_superheat в ПИД вместо raw значения
-   
+    
+    float current_target = getCurrentTargetSH(adaptive.SH_opt, sensors.compressor_rpm);
+    pid_superheat.setpoint = current_target;
+
     // ============ ИСПОЛЬЗУЕМ GyverPID ============
     // 1. Установить текущее значение
     pid_superheat.input = current_sh; // filtered_superheat; //current_sh;
@@ -625,9 +628,13 @@ void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
                                 " (цель=" + String(pid_superheat.setpoint, 1) + "°C)";
         
         // Логирование
+        float factor = calculateRPMFactor(sensors.compressor_rpm);
         Serial.print("PID: SH="); Serial.print(current_sh, 1);
-        Serial.print("°C, цель="); Serial.print(pid_superheat.setpoint, 1);
-        Serial.print("°C, корр="); Serial.print(correction);
+        Serial.print("°, цель="); Serial.print(pid_superheat.setpoint, 1);
+        Serial.print("° (база="); Serial.print(adaptive.SH_opt, 1);
+        Serial.print("°, RPM="); Serial.print(sensors.compressor_rpm);
+        Serial.print("Гц, коэф="); Serial.print(factor, 2);
+        Serial.print("), корр="); Serial.println(correction);
         Serial.print(", eev="); Serial.print(current_eev_position);
         Serial.print("→"); Serial.print(current_eev_position + correction);
         
@@ -651,10 +658,12 @@ void EEVController::setLoadValues(float airflow_percent, int compressor_rpm, flo
     adaptive.previous_load = (airflow_percent + compressor_rpm / 10.0f) / 2.0f;
 }
 
-// Конфигурационные методы (добавлен setIdlePosition)
+//  Конфигурационные методы
 void EEVController::setTargetSuperheat(float sh) {
-    adaptive.SH_opt = constrain(sh, 4.0f, 15.0f);
-    pid_superheat.setpoint = adaptive.SH_opt; // Обновить PID // config.target_superheat; 
+    sh = constrain(sh, 4.0f, 15.0f);
+    // config.target_superheat; не изменяем, хотя это противоречит архитектуре интерфейса
+    adaptive.SH_opt = sh;
+    pid_superheat.setpoint = sh; // Обновить PID 
 }
 
 void EEVController::setLimits(int min_pos, int max_pos, int max_step) {
@@ -700,7 +709,7 @@ int EEVController::getCurrentEEVPosition() const {
 }
 
 float EEVController::getAdaptiveTargetSH() const {
-    return adaptive.SH_opt;
+    return pid_superheat.setpoint; //adaptive.SH_opt;
 }
 
 float EEVController::getCurrentSuperheat(const SensorData& sensors) const {
@@ -730,4 +739,47 @@ bool EEVController::isCompressorAllowedToChange(const SensorData& sensors) const
     }
     
     return true;
+}
+
+// Расчет коэффициента от оборотов компрессора
+float EEVController::calculateRPMFactor(float compressor_rpm) {
+    static float filtered_rpm = compressor_rpm;
+    
+    // Фильтр от дребезга (±3 Гц)
+    if (abs(compressor_rpm - filtered_rpm) > 3.0f) {
+        filtered_rpm = compressor_rpm;
+    }
+    
+    // Базовые обороты = 45 Гц
+    float base_rpm = 45.0f;
+    
+    // Коэффициент: +2% на каждый Гц выше базовых
+    float factor = 1.0f + (filtered_rpm - base_rpm) * 0.02f;
+    
+    // Ограничения: 1.0 - 1.5
+    return constrain(factor, 1.0f, 1.5f);
+}
+
+// Получение текущей уставки с учетом оборотов
+float EEVController::getCurrentTargetSH(float base_sh, float compressor_rpm) {
+    float factor = calculateRPMFactor(compressor_rpm);
+    float current_target = base_sh * factor;
+    
+    // Ограничить разумными пределами
+    return constrain(current_target, config.min_superheat, 15.0f);
+}
+
+// Расчет базовой уставки (для 45 Гц) из максимального SH
+float EEVController::calculateBaseTargetSH(float mix_sh, float current_rpm) {
+    // Безопасный запас: sh - 1°C
+    float base_target = mix_sh; // - 1.0f;
+    
+    // Приводим к базовым оборотам (45 Гц)
+    if (current_rpm > 45.0f) {
+        float factor = calculateRPMFactor(current_rpm);
+        base_target /= factor; // Убираем влияние повышенных оборотов
+    }
+    
+    // Нижний предел: min_superheat + 0.5°C
+    return max(base_target, config.min_superheat + 0.5f);
 }

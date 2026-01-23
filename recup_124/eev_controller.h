@@ -109,6 +109,9 @@ private:
     void applyPID(const SensorData& sensors, ControlOutput& output);
     void calculateSuperheat(const SensorData& sensors, float& sh) const;
     void moveToIdlePosition(ControlOutput& output);
+    float calculateRPMFactor(float compressor_rpm);
+    float getCurrentTargetSH(float base_sh, float compressor_rpm);
+    float calculateBaseTargetSH(float max_sh, float current_rpm);
     
 public:
     // Конструктор
