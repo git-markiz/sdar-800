@@ -319,6 +319,9 @@ void EEVController::handleRunning(const SensorData& sensors, ControlOutput& outp
     // Если в состоянии стабилизации - ждем 30 секунд
     if (current_state == SystemState::STABILIZING) {
         if (millis() - state_start_time > 30000) {
+            // float current_sh = getCurrentSuperheat(sensors);
+            // adaptive.SH_opt = calculateBaseTargetSH(getCurrentSuperheat(sensors), (float)sensors.compressor_rpm);
+
             current_state = SystemState::RUNNING;
             output.status_message = "✅ Система стабилизирована, переход к PID";
            
@@ -673,7 +676,7 @@ void EEVController::applyPID(const SensorData& sensors, ControlOutput& output) {
     
     // 2. Получить результат (уже ограниченный)
     float pid_output = pid_superheat.getResult();
-    tatic float pid_remainder = 0;
+    static float pid_remainder = 0;
      // Добавляем новый выход к остатку
     pid_remainder += pid_output;
     
@@ -819,7 +822,7 @@ float EEVController::calculateRPMFactor(float compressor_rpm) {
     float base_rpm = 45.0f;
     
     // Коэффициент: +2% на каждый Гц выше базовых
-    float factor = 1.0f + (filtered_rpm - base_rpm) * 0.02f;
+    float factor = 1.0f + (filtered_rpm - base_rpm) * 0.02f; // 0.5%
     
     // Ограничения: 1.0 - 1.5
     return constrain(factor, 1.0f, 1.5f);
