@@ -211,6 +211,7 @@ void sendEEVData() {
     // === НОВЫЕ ПАРАМЕТРЫ ДЛЯ МОНИТОРИНГА ===
     float KP = st2 - st4;
     mqttClient.publish((base_topic + "eev/superheat").c_str(), String(KP).c_str());
-    mqttClient.publish((base_topic + "eev/target_superheat").c_str(), String(KP_target).c_str());
+    mqttClient.publish((base_topic + "eev/target_superheat").c_str(), String(eev_controller.getAdaptiveTargetSH()).c_str());
     mqttClient.publish((base_topic + "eev/condenser_temp").c_str(), String(st8).c_str());
+    mqttClient.publish((base_topic + "eev/state").c_str(), getStateName( eev_controller.getState() ).c_str());
 }

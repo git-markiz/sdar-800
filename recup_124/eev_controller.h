@@ -96,6 +96,7 @@ private:
     // Приватные методы
     void handleIdle(const SensorData& sensors, ControlOutput& output);
     void handleStartup(const SensorData& sensors, ControlOutput& output);
+    void handleStabilizing(const SensorData& sensors, ControlOutput& output);
     void handleRunning(const SensorData& sensors, ControlOutput& output);
     void handleSafety(const SensorData& sensors, ControlOutput& output);
     void handleAdaptation(const SensorData& sensors, ControlOutput& output);
@@ -112,6 +113,7 @@ private:
     float calculateRPMFactor(float compressor_rpm);
     float getCurrentTargetSH(float base_sh, float compressor_rpm);
     float calculateBaseTargetSH(float max_sh, float current_rpm);
+    float monitorSHRate(float current_sh, float* sh_rate_out = nullptr, float* predicted_sh_out = nullptr);
     
 public:
     // Конструктор

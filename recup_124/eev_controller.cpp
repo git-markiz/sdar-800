@@ -1,8 +1,13 @@
 // @todo прийти к схеме:
-// запуск - стабилизация -(опасность)- адаптация -(возврат)- стабилизация. из любого состояния выход в fault и в idle
-// стабилизация - работа пид для поддержания SH. при опасных отклонениях переход в адаптацию
-// адаптация - анализ трендов и выбор позиции EEV в котором было норм. при нормализации трендов изменение уставки и переход в стабилизацию
-// 
+// запуск - стабилизация -(опасность)- адаптация -(возврат)- стабилизация - оптимизация. из любого состояния выход в fault и в idle
+// запуск(STARTUP) по таблице. 
+// после запуск(STARTUP) включаем метод отслеживания тренда супереперегрева с окном в 60 секунд (это неточно. нужен анализ и подбор эффективного алгоритма построения тренда в высокоинерционной системе)
+// при предсказании значения SH ниже критического (2грд С) переход в состояние адаптация(ADAPTING). при стабильной скорости SH (+- 0.1грд) переход в состояние оптимизации(OPTIMAZING)
+// работа(RUNNING) - работа пид для поддержания SH. при опасных отклонениях переход в адаптацию (ADAPTING)
+// стабилизация(STABILIZING) - так как система может разбалансироваться ожидание нормализации трендов около 2х минут. в конце изменение уставки и переход в рабочий режим. 
+// адаптация(ADAPTING) - анализ трендов и выбор позиции EEV в котором было норм., либо аварийное закрытие EEV(+15). переход в стабилизацию(STABILIZING) и установка запрета оптимизации до изменения: оборотов компрессора, скорости вентиляторов ПВУ, кпд рекуператора(вместо тепературы притока)
+// оптимизация(OPTIMAZING) - уменьшение значения текущего положения EEV на небольшой шаг и ожидание роста и стабилизации SH (по трендам) в режиме стабилизация(STABILIZING) если нет опасных отклонений - новая уставка SH. если авария то больше не искать
+
 // eev_controller.cpp - Реализация инкапсулированного контроллера EEV
 #include "eev_controller.h"
 
@@ -41,7 +46,7 @@ EEVController::EEVController() {
     config.eev_min = 70;
     config.eev_max = 250;
     config.eev_max_step = 10;
-    config.compressor_delay = 15;
+    config.compressor_delay = 5;
     config.idle_eev_position = 200; // EEV приоткрыт (250 закрыт. если точно закрыть то надо до 500)
     config.adaptation_time_ms = 60000; // 1 минута адаптации
     config.load_change_threshold = 20; // 20% изменение нагрузки
@@ -112,7 +117,8 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     // Проверка безопасности (высший приоритет)
     if (checkSafety(sensors, output)) {
         output.safety_triggered = true;
-        if (current_state != SystemState::ADAPTING) {
+        if (current_state != SystemState::ADAPTING &&
+            current_state != SystemState::STABILIZING ) {
             handleSafety(sensors, output);
             return;
         }
@@ -130,15 +136,17 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
             break;
             
         case SystemState::STABILIZING:
+            handleStabilizing(sensors, output);
+            break;
+
         case SystemState::RUNNING:
-        case SystemState::ADAPTING:
             // Проверяем изменение нагрузки
-            checkLoadChange(sensors);
-            if (current_state == SystemState::ADAPTING) {
-                handleAdaptation(sensors, output);
-            } else {
-                handleRunning(sensors, output);
-            }
+            // checkLoadChange(sensors);
+            handleRunning(sensors, output);
+            break;
+
+        case SystemState::ADAPTING:
+            handleAdaptation(sensors, output);
             break;
             
         case SystemState::FAULT:
@@ -293,11 +301,58 @@ void EEVController::handleStartup(const SensorData& sensors, ControlOutput& outp
     }
     
     // Переход к стабилизации через 3 минуты
-    if (runtime > 180 && sensors.compressor_rpm > 0) {
+    if (runtime > 180 ) {
         current_state = SystemState::STABILIZING;
         state_start_time = millis();
         output.status_message = "✅ Запуск завершен, переход к стабилизации";
     }
+}
+
+
+// Обработка режима стабилизации
+void EEVController::handleStabilizing(const SensorData& sensors, ControlOutput& output) {
+    
+    // Проверка, не вернулись ли мы в IDLE
+    if (shouldTransitionToIdle(sensors)) {
+        current_state = SystemState::IDLE;
+        output.status_message = "Переход в IDLE (компрессор остановлен)";
+        return;
+    }
+    
+    // Если в состоянии стабилизации - больше 3минут
+    // @todo можно попробовать здесь прикрыть на +5 EEV
+    if (millis() - state_start_time > 180000) {
+        output.status_message = "⚠️ Стабилизация провалилась, переходим и пробуем ПИД как есть";
+        current_state = SystemState::RUNNING;
+        state_start_time = millis();
+        return;
+    }
+
+    static unsigned long start_stab_time = 0;    
+
+    float sh_rate, predicted_sh;
+    float current_sh = getCurrentSuperheat(sensors);
+    monitorSHRate(current_sh, &sh_rate, &predicted_sh);
+
+    // Простая логика:
+    if (abs(sh_rate) < 0.01f ) { // Стабилен для ПИД (±0.6°C/мин)
+        start_stab_time = millis();
+    } else {
+        start_stab_time = 0; // сброс отметки начала стабильности
+        return;
+    }
+
+    if ( millis() - start_stab_time > 60000 ) { 
+
+        // Устанавливаем уставку
+        adaptive.SH_opt = calculateBaseTargetSH(current_sh, (float)sensors.compressor_rpm);
+        
+        current_state = SystemState::RUNNING;
+        state_start_time = millis();
+        Serial.println("✅ Стабилизация: SH стабилизирован, база=" + 
+                    String(adaptive.SH_opt, 1) + "°C");
+    }
+    
 }
 
 // Обработка рабочего режима
@@ -314,21 +369,6 @@ void EEVController::handleRunning(const SensorData& sensors, ControlOutput& outp
     // Проверяем время с последней коррекции
     if (millis() - last_correction_time < 1000) {
         return; // Минимальный интервал 1 секунда
-    }
-    
-    // Если в состоянии стабилизации - ждем 30 секунд
-    if (current_state == SystemState::STABILIZING) {
-        if (millis() - state_start_time > 30000) {
-            // float current_sh = getCurrentSuperheat(sensors);
-            // adaptive.SH_opt = calculateBaseTargetSH(getCurrentSuperheat(sensors), (float)sensors.compressor_rpm);
-
-            current_state = SystemState::RUNNING;
-            output.status_message = "✅ Система стабилизирована, переход к PID";
-           
-        } else {
-            output.status_message = "Стабилизация...";
-            return;
-        }
     }
     
     // Применяем PID регулирование
@@ -416,46 +456,14 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
         return;
     }
     
-    float current_sh = getCurrentSuperheat(sensors);
-    unsigned long now = millis();
-    
-    if (prev_time > 0 && now - prev_time > 5000) {
-        float dt = (now - prev_time) / 1000.0f;
-        float sh_rate = (current_sh - prev_sh) / dt;
-        
-        // Простая логика:
-        if (sh_rate < -0.04f) { // -0.02f Падает >1.2°C/мин
-            output.eev_correction = 5; // Закрываем
-        } 
-        else if (abs(sh_rate) < 0.01f ) {
-            if ( stab_time - millis() > 40000 ) { // Стабилен (±0.6°C/мин)
-        
-                // Устанавливаем уставку
-                float new_target = current_sh;// - 0.5f;
-                new_target = max(new_target, config.min_superheat + 1.0f);
-    
-                adaptive.SH_opt = calculateBaseTargetSH(new_target, (float)sensors.compressor_rpm);
-                
-                // adaptive.SH_opt = new_target;
-                // pid_superheat.setpoint = new_target;
-                current_state = SystemState::RUNNING;
-                
-                Serial.println("✅ Адаптация: SH стабилизирован, цель=" + 
-                            String(new_target, 1) + "°C");
-            } else {
-                if (stab_time == 0) {
-                    stab_time = millis();
-                }
-            }
-        }
-        
-        prev_sh = current_sh;
-        prev_time = now;
-    }
-    else if (prev_time == 0) {
-        prev_sh = current_sh;
-        prev_time = now;
-    }
+    // float current_sh = getCurrentSuperheat(sensors);
+    // // Простая логика:
+    // if (sh_rate < -0.04f) { // -0.02f Падает >1.2°C/мин
+    //     output.eev_correction = 5; // Закрываем
+    // } 
+
+        current_state = SystemState::STABILIZING;
+        state_start_time = millis();    
 }
 
 // Сброс адаптивных настроек (вызывается извне при изменении нагрузки)
@@ -472,14 +480,7 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
 }
 
 bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output) {
-    static float prev_sh = 0;
-    static unsigned long prev_time = 0;
-    static float sh_rate = 0;
-    
-    float current_sh = sensors.evaporator_out - sensors.refrigerant_out;
-    float predicted_sh = current_sh;
-    unsigned long now = millis();
-    
+
         // Игнорировать проверки в нерабочих состояниях
     if (current_state == SystemState::IDLE || 
         current_state == SystemState::FAULT || 
@@ -487,13 +488,15 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         return false;
     }
     
-    // Игнорировать первые 60 секунд после перехода в STARTUP
+    // Игнорировать первые 120 секунд после перехода в STARTUP
     if (current_state == SystemState::STARTUP) {
         unsigned long startup_time = millis() - system_start_time;
         if (startup_time < 120000) {
             return false; // Игнорировать проверки первые 120 секунд
         }
     }
+
+    float current_sh = getCurrentSuperheat(sensors);
 
     // 4. Экстренная авария по абсолютному значению
     if (current_sh <= 3.0f) {
@@ -503,74 +506,61 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
 
 
     // 1. Расчет скорости изменения SH
-    if (prev_time > 0 && now - prev_time > 5000) { // Минимум 5с
-        float dt = (now - prev_time) / 1000.0f;
-        sh_rate = (current_sh - prev_sh) / dt;
+    // 2. Предсказание на 60 секунды вперед
+    float sh_rate, predicted_sh;
+    monitorSHRate(current_sh, &sh_rate, &predicted_sh);
         
-        // @todo с максимумом перед падениемполусается не очень из-за перегрева
-        // как вариант брать пониженное и в адаптации к нему приходить
-        // Начинаем отслеживать максимум при нормальной скорости
-        if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
-            tracking_max_sh = true;
-            max_sh_before_drop = current_sh;
-        }
-        
-        // Обновляем максимум если SH растет
-        if (tracking_max_sh && current_sh > max_sh_before_drop) {
-            max_sh_before_drop = current_sh;
-        }
-        
-        // Сбрасываем отслеживание при начале падения
-        if (sh_rate < -0.05f) { // Начало падения
-            tracking_max_sh = false;
-        }
+    // @todo с максимумом перед падениемполусается не очень из-за перегрева
+    // как вариант брать пониженное и в адаптации к нему приходить
+    // Начинаем отслеживать максимум при нормальной скорости
+    if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
+        tracking_max_sh = true;
+        max_sh_before_drop = current_sh;
+    }
+    
+    // Обновляем максимум если SH растет
+    if (tracking_max_sh && current_sh > max_sh_before_drop) {
+        max_sh_before_drop = current_sh;
+    }
+    
+    // Сбрасываем отслеживание при начале падения
+    if (sh_rate < -0.05f) { // Начало падения
+        tracking_max_sh = false;
+    }
 
-        // 2. Предсказание на 60 секунды вперед
-        predicted_sh = current_sh + sh_rate * 60.0f; //
-        
-        // 3. Авария по скорости - переход в режим адаптации
-        // а) Падает быстро И предсказание опасно
-        // б) Или уже опасно низкий
-        if (sh_rate < -0.05f && predicted_sh < 3.0f) {
-            output.status_message = "⚠️ Опасная тенденция SH: " + 
-                                  String(current_sh, 1) + "°C → " + 
-                                  String(predicted_sh, 1) + "°C через 60 сек";
-            prev_sh = current_sh;
-            prev_time = now;
+    // 3. Авария по скорости - переход в режим адаптации
+    // а) Падает быстро И предсказание опасно
+    // б) Или уже опасно низкий
+    if (sh_rate < -0.05f && predicted_sh < 3.0f) {
+        output.status_message = "⚠️ Опасная тенденция SH: " + 
+                                String(current_sh, 1) + "°C → " + 
+                                String(predicted_sh, 1) + "°C через 60 сек";
 
-            if (0 && max_sh_before_drop > 0) {
-                // Новая уставка = максимум перед падением - 1°C
-                float new_target = max_sh_before_drop - 0.2f; // - 1.0f;
-                // new_target = max(new_target, config.min_superheat + 1.0f); // Минимум +1
-                
-                adaptive.SH_opt = calculateBaseTargetSH(new_target, (float)sensors.compressor_rpm);
+        if (0 && max_sh_before_drop > 0) {
+            // Новая уставка = максимум перед падением - 1°C
+            float new_target = max_sh_before_drop - 0.2f; // - 1.0f;
+            
+            adaptive.SH_opt = calculateBaseTargetSH(new_target, (float)sensors.compressor_rpm);
 
-                output.status_message += ", новая база=" + String(adaptive.SH_opt, 1) + "°C";
-                Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
-                              "°C, новая база=" + String(adaptive.SH_opt, 1) + "°C");
-                
-                // Сброс для следующего цикла
-                max_sh_before_drop = 0;
+            output.status_message += ", новая база=" + String(adaptive.SH_opt, 1) + "°C";
+            Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
+                            "°C, новая база=" + String(adaptive.SH_opt, 1) + "°C");
+            
+            // Сброс для следующего цикла
+            max_sh_before_drop = 0;
 
-            } else { // @todo на удаление. когда не определился максимальный суперперегрев. вероятность == 0 
-                if (current_state != SystemState::ADAPTING) {
-                    Serial.println("🔄 Переход в режим адаптации SH");
-                    current_state = SystemState::ADAPTING;
-                    state_start_time = millis();
-                }
+        } else { // это путь через прикрытие на 15 и стабилизацию. по максимальному суперперегреву (выше) надо тестить. ещё в разработке
+            if (current_state != SystemState::ADAPTING &&
+                current_state != SystemState::STABILIZING
+            ) {
+                Serial.println("🔄 Переход в режим адаптации SH");
+                current_state = SystemState::ADAPTING;
+                state_start_time = millis();
             }
-            return true;
         }
+        return true;
+    }
         
-        prev_sh = current_sh;
-        prev_time = now;
-    }
-    else if (prev_time == 0) {
-        prev_sh = current_sh;
-        prev_time = now;
-    }
-      
-  
     // 6. Опасная температура конденсатора 
     if (sensors.condenser_temp >= config.condenser_limit) {
         output.status_message = "⚠️ Опасная Tконд: " + 
@@ -795,6 +785,7 @@ bool EEVController::isCompressorAllowedToChange(const SensorData& sensors) const
         // current_state == SystemState::IDLE || 
         current_state == SystemState::SAFETY_HOLD ||
         current_state == SystemState::ADAPTING ||
+        current_state == SystemState::STABILIZING ||
         current_state == SystemState::FAULT) {
         return false;
     }
@@ -850,4 +841,35 @@ float EEVController::calculateBaseTargetSH(float mix_sh, float current_rpm) {
     
     // Нижний предел: min_superheat + 0.5°C
     return max(base_target, config.min_superheat + 0.5f);
+}
+
+// Мониторинг скорости изменения SH
+float EEVController::monitorSHRate(float current_sh, float* sh_rate_out, float* predicted_sh_out) {
+    static float prev_sh = 0;
+    static unsigned long prev_time = 0;
+    static float sh_rate = 0;
+    static float predicted_sh = 0;
+    
+    unsigned long now = millis();
+    
+    if (prev_time > 0 && now - prev_time > 5000) { // Минимум 5сек
+        float dt = (now - prev_time) / 1000.0f;
+        sh_rate = (current_sh - prev_sh) / dt;
+        
+        // Предсказание на 60 секунд вперед
+        predicted_sh = current_sh + sh_rate * 60.0f;
+        
+        prev_sh = current_sh;
+        prev_time = now;
+    }
+    else if (prev_time == 0) {
+        prev_sh = current_sh;
+        prev_time = now;
+    }
+    
+    // Возвращаем значения через указатели если нужно
+    if (sh_rate_out) *sh_rate_out = sh_rate;
+    if (predicted_sh_out) *predicted_sh_out = predicted_sh;
+    
+    return sh_rate; // Основной возврат - скорость
 }
