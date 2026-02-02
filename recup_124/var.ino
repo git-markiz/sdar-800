@@ -378,6 +378,7 @@ void workERV() {
       sensors.mode = modeHP;             // 1=нагрев, 2=охлаждение
       sensors.target_temp = T_goal;
       sensors.outdoor_temp = st0;        // T0 - наружная температура
+      sensors.ventilation_percent = fan_v; // скорость вытяжного вентилятора
       
       // 2. Обновляем нагрузку для адаптивной уставки
       // eev_controller.setLoadValues(fan_pr, currentHz1, st6 - T_goal);

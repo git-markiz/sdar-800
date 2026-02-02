@@ -6,6 +6,78 @@
 
 #include "GyverPID.h"
 
+// Класс для анализа тренда суперперегрева
+class TrendAnalyzer {
+private:
+    static const int WINDOW_SIZE = 12; // 60 сек при интервале 5 сек
+    struct DataPoint {
+        float value;
+        unsigned long timestamp;
+    };
+    
+    DataPoint window[WINDOW_SIZE];
+    int window_index = 0;
+    bool window_full = false;
+    
+public:
+    void addPoint(float value, unsigned long timestamp = 0) {
+        if (timestamp == 0) {
+            timestamp = millis();
+        }
+        window[window_index] = {value, timestamp};
+        window_index = (window_index + 1) % WINDOW_SIZE;
+        if (window_index == 0) window_full = true;
+    }
+    
+    bool calculateTrend(float& slope_deg_per_min, float& intercept, float& predicted_60s) {
+        int n = window_full ? WINDOW_SIZE : window_index;
+        if (n < 3) return false; // нужно минимум 3 точки
+        
+        // Преобразуем время в секунды относительно первого значения
+        float sum_x = 0, sum_y = 0, sum_xy = 0, sum_xx = 0;
+        float first_time = window[0].timestamp / 1000.0f;
+        
+        for (int i = 0; i < n; i++) {
+            float x = (window[i].timestamp / 1000.0f) - first_time;
+            float y = window[i].value;
+            
+            sum_x += x;
+            sum_y += y;
+            sum_xy += x * y;
+            sum_xx += x * x;
+        }
+        
+        // Линейная регрессия: y = slope * x + intercept
+        float denominator = (n * sum_xx - sum_x * sum_x);
+        if (abs(denominator) < 0.001f) return false;
+        
+        // slope в °C/сек, потом переводим в °C/мин
+        float slope_deg_per_sec = (n * sum_xy - sum_x * sum_y) / denominator;
+        slope_deg_per_min = slope_deg_per_sec * 60.0f;
+        
+        intercept = (sum_y - slope_deg_per_sec * sum_x) / n;
+        
+        // Предсказание на 60 секунд вперед от последней точки
+        float last_time = (window[n-1].timestamp / 1000.0f) - first_time;
+        predicted_60s = slope_deg_per_sec * (last_time + 60.0f) + intercept;
+        
+        return true;
+    }
+    
+    void clear() {
+        window_index = 0;
+        window_full = false;
+    }
+    
+    bool isWindowFull() const {
+        return window_full;
+    }
+    
+    int getWindowSize() const {
+        return window_full ? WINDOW_SIZE : window_index;
+    }
+};
+
 
 // Перечисление состояний системы
 enum class SystemState {
@@ -30,6 +102,7 @@ struct SensorData {
     int mode;               // 1=нагрев, 2=охлаждение
     float target_temp;      // Целевая температура
     float outdoor_temp;     // Наружная температура (T0)
+    float ventilation_percent; // % скорости вентилятора
 };
 
 // Структура для управления (выходные данные)
@@ -93,6 +166,13 @@ private:
         float previous_load;    // Предыдущее значение нагрузки
     } adaptive;
     
+    // Анализатор тренда SH
+    TrendAnalyzer trend_analyzer;
+    float last_trend_slope = 0;
+    float last_prediction = 0;
+    unsigned long last_trend_update = 0;
+    static const int TREND_UPDATE_INTERVAL_MS = 1000; // 5 секунд
+
     // Приватные методы
     void handleIdle(const SensorData& sensors, ControlOutput& output);
     void handleStartup(const SensorData& sensors, ControlOutput& output);
@@ -111,8 +191,9 @@ private:
     void calculateSuperheat(const SensorData& sensors, float& sh) const;
     void moveToIdlePosition(ControlOutput& output);
     float calculateRPMFactor(float compressor_rpm);
-    float getCurrentTargetSH(float base_sh, float compressor_rpm);
-    float calculateBaseTargetSH(float max_sh, float current_rpm);
+    float getCurrentTargetSH(const SensorData& sensors);
+    float calculateBaseTargetSH(float max_sh, const SensorData& sensors);
+    float calculateSHFromVentilation(float ventilation_percent);
     float monitorSHRate(float current_sh, float* sh_rate_out = nullptr, float* predicted_sh_out = nullptr);
     
 public:
@@ -143,5 +224,12 @@ public:
     float getCurrentSuperheat(const SensorData& sensors) const;
     float getAdaptiveTargetSH() const;
     bool isCompressorAllowedToChange(const SensorData& sensors) const;
+
+    // Методы для анализа тренда
+    float getCurrentTrendSlope() const { return last_trend_slope; }
+    float getPredictedSH() const { return last_prediction; }
+    int getTrendWindowSize() const { return trend_analyzer.getWindowSize(); }
+    bool isTrendWindowFull() const { return trend_analyzer.isWindowFull(); }
+    void resetTrendAnalyzer();
 };
 #endif
