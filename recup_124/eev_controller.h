@@ -87,7 +87,8 @@ enum class SystemState {
     RUNNING,        // Рабочий режим с PID
     FAULT,          // Аварийный режим
     SAFETY_HOLD,    // Ожидание после срабатывания защиты
-    ADAPTING        // Режим адаптации уставки после аварии
+    ADAPTING,       // Режим адаптации уставки после аварии
+    DEFROST
 };
 
 // Структура для датчиков (входные данные)
@@ -181,6 +182,7 @@ private:
     void handleSafety(const SensorData& sensors, ControlOutput& output);
     void handleAdaptation(const SensorData& sensors, ControlOutput& output);
     void handleSafetyHold(const SensorData& sensors, ControlOutput& output);
+    void handleDefrost(const SensorData& sensors, ControlOutput& output);
 
     bool checkSafety(const SensorData& sensors, ControlOutput& output);
     void checkLoadChange(const SensorData& sensors);

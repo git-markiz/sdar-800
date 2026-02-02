@@ -940,12 +940,12 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
     }
 
 
-    // if (cout7 >= Timer_OttaikaSTART * 60 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
-    //   Serial.println("Запуск оттайки по таймеру");
-    //   RaportFill  ("Запуск оттайки по таймеру");
-    //   cout7 = 0;
-    //   Ottaika_START ();
-    // }
+    if (cout7 >= Timer_OttaikaSTART * 20 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
+      Serial.println("Запуск оттайки по таймеру");
+      RaportFill  ("Запуск оттайки по таймеру");
+      cout7 = 0;
+      Ottaika_START ();
+    }
 //cout7++;  //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@   Only Test
     if (currentHz1 > 0 || !is_comp1) {
       cout7++;
@@ -1040,7 +1040,7 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
 
               Serial.println("Отработка ЭРВ");
               currentERV = 0;
-              sendERV(-500);     // закрываем полностью
+              sendERV(-250);     // закрываем полностью
               Serial.println(erv_s);  //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
               delay(10000);
 

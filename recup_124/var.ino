@@ -354,6 +354,7 @@ String getStateName(SystemState state) {
         case SystemState::FAULT: return "Авария";
         case SystemState::SAFETY_HOLD: return "Защита";
         case SystemState::ADAPTING: return "Адаптация";
+        case SystemState::DEFROST: return "Оттайка";
         default: return "Неизвестно";
     }
 }
@@ -757,11 +758,11 @@ void Ottaika_START () {
       compWork2 = "0";
       cout8 = 0;  
 
-      // // Переводим EEV контроллер в IDLE или специальный режим
-      // eev_controller.forceState(SystemState::IDLE);   
-      // // Закрываем EEV (как в вашем коде)
-      // sendERV(400 - currentERV);
-      // currentERV = 400; 
+      // // Переводим EEV контроллер в DEFROST 
+      eev_controller.forceState(SystemState::DEFROST);   
+      // // Закрываем EEV
+       sendERV(200 - currentERV);
+       currentERV = 200; 
 
 }
 //======================================
@@ -782,12 +783,12 @@ void Ottaika_STOP (){
       T3_T2_delay_Millis = millis();
 
     // // Возвращаем EEV контроллер в нормальный режим
-    // eev_controller.forceState(SystemState::STARTUP);
+    eev_controller.forceState(SystemState::STABILIZING);
     // eev_controller.resetAdaptiveSettings(st0); // Сброс уставки
     
-    // // Открываем EEV на стартовую позицию
-    // sendERV(200 - currentERV);
-    // currentERV = 200;
+    // // Открываем EEV на стаб. позицию
+    sendERV(150 - currentERV);
+    currentERV = 150;
 }
 //======================================
 

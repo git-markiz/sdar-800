@@ -38,7 +38,7 @@ EEVController::EEVController() {
     last_correction_time = 0;
     
     // Конфигурация по умолчанию
-    config.target_superheat = 8.0f;
+    config.target_superheat = 13.5f;
     config.min_superheat = 2.0f;
     config.max_superheat = 15.0f;
     config.condenser_limit = 55.0f;
@@ -158,6 +158,10 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
         case SystemState::SAFETY_HOLD:
             handleSafetyHold(sensors, output);
             break;
+
+        case SystemState::DEFROST:
+            handleDefrost(sensors, output);
+            break;
     }
     
     // Обновляем позицию EEV
@@ -181,10 +185,43 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     }
 }
 
+// Обработчик режима оттайки
+void EEVController::handleDefrost(const SensorData& sensors, ControlOutput& output) {
+    unsigned long defrost_time = (millis() - state_start_time) / 60000; // минуты
+    
+    // // 1. Проверка таймаута
+    // if (defrost_time >= config.defrost_timeout_min) {
+    //     stopDefrost();
+    //     output.status_message = "✅ Оттайка завершена по таймауту";
+    //     return;
+    // }
+    
+    // // 2. Проверка датчиков для выхода из оттайки
+    // if (sensors.evaporator_out >= sensors.defrost_target) {
+    //     stopDefrost();
+    //     output.status_message = "✅ Оттайка завершена по температуре";
+    //     return;
+    // }
+    
+    // // 3. Движем EEV к позиции оттайки
+    // int target_pos = config.defrost_eev_position;
+    // int correction = target_pos - current_eev_position;
+    
+    // if (abs(correction) > 5) {
+    //     correction = constrain(correction, -20, 20);
+    //     output.eev_correction = correction;
+    // }
+    output.eev_correction = 0;
+    output.status_message = "🔥 Оттайка: " + String(defrost_time);
+}
+
 // Проверка условий для перехода в IDLE
 bool EEVController::shouldTransitionToIdle(const SensorData& sensors) {
+    // Не переходить в IDLE при оттайке
+    if (current_state == SystemState::DEFROST) {
+        return false;
+    }
     // Условия для перехода в IDLE:
-
     // 1. Система выключена или 2. Компрессор не работает
     if (!sensors.system_enabled || !sensors.compressor_running || sensors.compressor_rpm <= 0) {
         adaptive.SH_opt = config.target_superheat; // сброс уставки на дефолтную
@@ -509,7 +546,8 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         // Игнорировать проверки в нерабочих состояниях
     if (current_state == SystemState::IDLE || 
         current_state == SystemState::FAULT || 
-        current_state == SystemState::SAFETY_HOLD) {
+        current_state == SystemState::SAFETY_HOLD ||
+        current_state == SystemState::DEFROST) {
         return false;
     }
     
