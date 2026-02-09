@@ -411,7 +411,7 @@ void setup() {
   regulator.Kp = 0.08;    // было 0.1 - уменьшаем для плавности
   regulator.Ki = 0.015;   // было 0.1 - значительно уменьшаем интегральную составляющую  
   regulator.Kd = 0.02;    // было 0.1 - уменьшаем производную
-  regulator.setMode(ON_RATE);
+  regulator.setMode(ON_ERROR);
   regulator_T6.setMode(ON_RATE);
   regulator_T6.setDirection(NORMAL);
   regulator_T6.setLimits(0, 100);
@@ -423,6 +423,8 @@ void setup() {
   } else if (modeHP == 2 ){
     regulator.setDirection(REVERSE);
   }
+  // F1_max = 85; // для теста и проверки перекрываем local-config и SD-files eng_soft.txt
+  // F1_min = 45;
   regulator.setpoint = T_goal;                     // сообщаем регуляTору TемпераTуру, коTорую он должен поддерживаTь
   regulator.setLimits(F1_min, F1_max); 
 
@@ -940,12 +942,18 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
     }
 
 
-    if (cout7 >= Timer_OttaikaSTART * 20 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
-      Serial.println("Запуск оттайки по таймеру");
-      RaportFill  ("Запуск оттайки по таймеру");
+    if (isT4 && checkDefrostNeeded(st4) && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
+      Serial.println("Запуск оттайки по суммарному обмерзанию");
+      RaportFill  ("Запуск оттайки по суммарному обмерзанию");
       cout7 = 0;
       Ottaika_START ();
     }
+    // if (cout7 >= Timer_OttaikaSTART * 60 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
+    //   Serial.println("Запуск оттайки по таймеру");
+    //   RaportFill  ("Запуск оттайки по таймеру");
+    //   cout7 = 0;
+    //   Ottaika_START ();
+    // }
 //cout7++;  //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@   Only Test
     if (currentHz1 > 0 || !is_comp1) {
       cout7++;
@@ -958,7 +966,7 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
       Serial.println("Включаем 4х-ходовый клапан");
       sR8 = 1;   //  ТЭН поддона
       Serial.println("ВКлючаем ТЭН поддона");
-      HZ1 = F1_max ;
+      HZ1 = F1_min ; // F1_max
       Flag_OttaikaSTART = 0;
     }
 

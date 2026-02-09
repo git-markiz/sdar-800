@@ -87,8 +87,8 @@ enum class SystemState {
     RUNNING,        // Рабочий режим с PID
     FAULT,          // Аварийный режим
     SAFETY_HOLD,    // Ожидание после срабатывания защиты
-    ADAPTING,       // Режим адаптации уставки после аварии
-    DEFROST
+    ADAPTING        // Режим адаптации уставки после аварии
+    // DEFROST
 };
 
 // Структура для датчиков (входные данные)
@@ -101,6 +101,7 @@ struct SensorData {
     bool compressor_running;
     bool system_enabled;
     int mode;               // 1=нагрев, 2=охлаждение
+    bool defrost_mode;
     float target_temp;      // Целевая температура
     float outdoor_temp;     // Наружная температура (T0)
     float ventilation_percent; // % скорости вентилятора
@@ -143,7 +144,8 @@ private:
     
     static const StartupPoint startup_table[6];
 
-    GyverPID pid_superheat; // , pid_condenser;
+    GyverPID pid_temperature; // Внешний контур для температуры
+    GyverPID pid_superheat; // контур для суперперегрева
     
     // Конфигурация
     struct Config {
@@ -156,6 +158,7 @@ private:
         int eev_max_step;
         int compressor_delay;
         int idle_eev_position;  // Позиция EEV в режиме ожидания
+        // int defrost_eev_position;
         int adaptation_time_ms; // Время адаптации после аварии (мс)
         int load_change_threshold; // Порог изменения нагрузки для сброса (%)
     } config;
@@ -191,6 +194,7 @@ private:
     bool shouldTransitionToIdle(const SensorData& sensors);
     void applyPID(const SensorData& sensors, ControlOutput& output);
     void calculateSuperheat(const SensorData& sensors, float& sh) const;
+    float calculateTemperatureCorrection(const SensorData& sensors);
     void moveToIdlePosition(ControlOutput& output);
     float calculateRPMFactor(float compressor_rpm);
     float getCurrentTargetSH(const SensorData& sensors);

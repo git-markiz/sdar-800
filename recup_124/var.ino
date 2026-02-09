@@ -354,7 +354,7 @@ String getStateName(SystemState state) {
         case SystemState::FAULT: return "Авария";
         case SystemState::SAFETY_HOLD: return "Защита";
         case SystemState::ADAPTING: return "Адаптация";
-        case SystemState::DEFROST: return "Оттайка";
+        // case SystemState::DEFROST: return "Оттайка";
         default: return "Неизвестно";
     }
 }
@@ -377,6 +377,7 @@ void workERV() {
       sensors.compressor_running = (currentHz1 > 0);
       sensors.system_enabled = SET_ON;
       sensors.mode = modeHP;             // 1=нагрев, 2=охлаждение
+      sensors.defrost_mode = (bool)Flag_OttaikaON;
       sensors.target_temp = T_goal;
       sensors.outdoor_temp = st0;        // T0 - наружная температура
       sensors.ventilation_percent = fan_v; // скорость вытяжного вентилятора
@@ -704,6 +705,9 @@ void startHP() {
       break;
 
   }
+    // EEV контроллер в режим запуска
+    eev_controller.forceState(SystemState::STARTUP);
+
 }
 
 //---------------------
@@ -723,7 +727,7 @@ void startHP() {
       Flag_OttaikaSTART = 0; 
       Flag_OttaikaSTOP = 1;
       // AnalogUstav2 = voltageMaxRPM2;
-      sR6 = 1;
+      // sR6 = 1; fan
       fan2 = "1";
       cout8 = 0;     
       cout7 = 0;
@@ -735,6 +739,8 @@ void startHP() {
       if (currentHz1 == 0 && modeHP == 1) {
         sR4 = 0;
       }      
+    // Возвращаем EEV контроллер в нормальный режим
+    eev_controller.forceState(SystemState::IDLE);
 
 
   }
@@ -746,7 +752,9 @@ void Ottaika_START () {
       Flag_OttaikaSTART = 1;  //команда запуска оTTайки
       Flag_OttaikaSTOP = 0;
       // AnalogUstav2 = voltageMinRPM2;
+      sR5 = 0;
       sR6 = 0;
+      // fan1 = "0";
       fan2 = "0";
 //      startREG = 0;  // оTключаем регуляTор
       HZ1 = 0;
@@ -759,10 +767,7 @@ void Ottaika_START () {
       cout8 = 0;  
 
       // // Переводим EEV контроллер в DEFROST 
-      eev_controller.forceState(SystemState::DEFROST);   
-      // // Закрываем EEV
-       sendERV(200 - currentERV);
-       currentERV = 200; 
+      eev_controller.forceState(SystemState::IDLE);   
 
 }
 //======================================
@@ -772,7 +777,8 @@ void Ottaika_STOP (){
       Flag_OttaikaSTART = 0; 
       Flag_OttaikaSTOP = 1;
       if (!is_comp1) {delay(4000);}
-      sR4 = 0;      
+      sR4 = 0;
+      sR5 = 1; // fan      
       sR6 = 1;
 
  //     if (Permit_comp2)  {sR7 = 1; }            // COMP 2 ON
@@ -783,12 +789,8 @@ void Ottaika_STOP (){
       T3_T2_delay_Millis = millis();
 
     // // Возвращаем EEV контроллер в нормальный режим
-    eev_controller.forceState(SystemState::STABILIZING);
-    // eev_controller.resetAdaptiveSettings(st0); // Сброс уставки
+    eev_controller.forceState(SystemState::IDLE);
     
-    // // Открываем EEV на стаб. позицию
-    sendERV(150 - currentERV);
-    currentERV = 150;
 }
 //======================================
 
@@ -808,5 +810,70 @@ void RaportFill (String raport_plus){
   }
 
  // Serial.println(raport);
+}
+
+// Функция для проверки необходимости разморозки
+// На входе: текущая температура фреона низкого давления
+// Возвращает: true если температура ниже -1°C более 40 минут
+// bool checkDefrostNeeded(float refrigerant_temp) {
+//     static unsigned long start_time = 0;
+//     static bool timer_active = false;
+    
+//     if (refrigerant_temp < -1.0f) {
+//         if (!timer_active) {
+//             timer_active = true;
+//             start_time = millis();
+//         }
+//         Serial.println( millis() - start_time );
+//         // return (millis() - start_time > Timer_OttaikaSTART * 60); // 30 минут
+//         return (millis() - start_time > 2400000UL); // 40 минут
+//     } else {
+//         timer_active = false;
+//         start_time = 0;
+//         return false;
+//     }
+// }
+
+
+// Функция для проверки необходимости разморозки с двойным счетчиком
+bool checkDefrostNeeded(float refrigerant_temp) {
+    static unsigned long low_temp_start = 0;     // Начало интервала T < -1°C
+    static unsigned long high_temp_start = 0;    // Начало интервала T >= -1°C
+    static bool low_temp_active = false;
+    static bool high_temp_active = false;
+    
+    if (refrigerant_temp < -0.5f) {
+        // Низкая температура
+        if (!low_temp_active) {
+            low_temp_active = true;
+            low_temp_start = millis();
+            high_temp_active = false;  // Сбрасываем счетчик высокой температуры
+            high_temp_start = 0;
+        }
+        
+        // Проверяем, накопилось ли 40 минут низкой температуры
+        if (millis() - low_temp_start > 2400000UL) { // 40 минут
+            low_temp_active = false;
+            low_temp_start = 0;
+            return true; // Требуется разморозка
+        }
+    } else {
+        // Высокая температура (выше -1°C)
+        if (!high_temp_active) {
+            high_temp_active = true;
+            high_temp_start = millis();
+        }
+        
+        // Если высокая температура держится более 5 минут
+        if (millis() - high_temp_start > 300000UL) { // 5 минут
+            // Сбрасываем счетчик низкой температуры
+            low_temp_active = false;
+            low_temp_start = 0;
+            high_temp_active = false;
+            high_temp_start = 0;
+        }
+    }
+    
+    return false;
 }
 
