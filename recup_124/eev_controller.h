@@ -87,8 +87,8 @@ enum class SystemState {
     RUNNING,        // Рабочий режим с PID
     FAULT,          // Аварийный режим
     SAFETY_HOLD,    // Ожидание после срабатывания защиты
-    ADAPTING        // Режим адаптации уставки после аварии
-    // DEFROST
+    ADAPTING,       // Режим адаптации уставки после аварии
+    DEFROST         // Режим оттайки (фиксированная позиция EEV)
 };
 
 // Структура для датчиков (входные данные)
@@ -131,6 +131,9 @@ private:
     // Текущая позиция EEV
     int current_eev_position;
 
+    // Целевая позиция EEV в режиме оттайки (от DefrostController)
+    int defrost_target_position_;
+
     // Для отслеживания максимального SH перед падением
     float max_sh_before_drop;
     bool tracking_max_sh;
@@ -158,7 +161,7 @@ private:
         int eev_max_step;
         int compressor_delay;
         int idle_eev_position;  // Позиция EEV в режиме ожидания
-        // int defrost_eev_position;
+        int defrost_eev_position; // Позиция EEV в режиме оттайки
         int adaptation_time_ms; // Время адаптации после аварии (мс)
         int load_change_threshold; // Порог изменения нагрузки для сброса (%)
     } config;
@@ -225,8 +228,12 @@ public:
     void resetToIdle();
     void forceState(SystemState new_state);
     
+    /** Целевая позиция EEV в режиме оттайки (задаётся из DefrostController). */
+    void setDefrostTargetPosition(int position);
+
     // Геттеры
     int getCurrentEEVPosition() const;
+    int getDefrostTargetPosition() const;
     float getCurrentSuperheat(const SensorData& sensors) const;
     float getAdaptiveTargetSH() const;
     bool isCompressorAllowedToChange(const SensorData& sensors) const;

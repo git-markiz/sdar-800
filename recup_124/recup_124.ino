@@ -6,7 +6,7 @@
 
 String Server = "http://heat-pump.kz/SYSTEM";
 
-String version = "rEcup_124";
+String version = "rEcup_124.2(ai)";
 String Start_greeting = "Starting Sundue " + version;
 
 
@@ -181,7 +181,7 @@ bool startREG, Flag_TurningOFF, FlagOtkat, Flag_Stop_OnFault , Flag_TenPoddona;
 bool flagZashita1, flagZashita2 , flagZashita3, flagBreak, flagBreak_a, flagBreak_a2;
 bool modeHeat = 1;
 bool fstart, Flag_InitSTOP, Permit_toStart;
-bool checkHz1, TenWork, Flag_OttaikaSTART , Flag_OttaikaSTOP  , flagOFF, Flag_OttaikaON;
+bool checkHz1, TenWork, Flag_OttaikaSTOP, flagOFF, Flag_OttaikaON;  // Flag_OttaikaON задаётся DefrostController (FSM)
 float lastT6, speedT6,  speedGVS;
 int co, cout7, cout8, wifi_count, BLE_count;
 int counter_Comp1 = 0; //  Счетчик компрессор 1 в работе
@@ -226,6 +226,11 @@ bool BLE_connect = 0;
 
 #include "eev_controller.h"
 EEVController eev_controller;
+
+// Контроллер оттайки на конечном автомате
+#include "DefrostController.h"
+DefrostController defrost_controller;
+
 ControlOutput eev_control;
 // Данные с датчиков
 SensorData sensors;
@@ -929,103 +934,98 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
 }
 
 
-  if (millis() - previousMillis8 >= 1000 && SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK ) {  // ОTTайка Испарителя Рекуператора
+  if (millis() - previousMillis8 >= 1000 && SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK ) {  // ОTTайка Испарителя Рекуператора (FSM DefrostController)
     previousMillis8 = millis();
-    //Serial.println(cout7);
 
-    if  (millis() - T3_T2_delay_Millis  >  360000 ){   //  Запрет пока не войдет в режим
-        if (isT2 && isT3 && ( st3 - st2 ) <= T3_T2_min && !Flag_OttaikaON && Permit_Ottaika_StartOnDeT) {  // Запуска оTTайки  по Разнице Т
-          Serial.println("Запуск оттайки по разнице температур");
-          RaportFill  ("Запуск оттайки по разнице температур");
-          Ottaika_START ();
-        }
+    static DefrostState prevDefrostState = DefrostState::HEATING;
+
+    // 1. Условия запуска оттайки (по разнице T3–T2 и по суммарному обмерзанию)
+    if (millis() - T3_T2_delay_Millis > 360000) {   // Запрет пока не войдёт в режим (6 мин)
+      if (isT2 && isT3 && (st3 - st2) <= T3_T2_min && defrost_controller.getCurrentState() == DefrostState::HEATING && Permit_Ottaika_StartOnDeT) {
+        Serial.println("Запрос оттайки по разнице температур (FSM)");
+        RaportFill("Запрос оттайки по разнице температур (FSM)");
+        defrost_controller.start();
+      }
     }
-
-
-    if (isT4 && checkDefrostNeeded(st4) && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
-      Serial.println("Запуск оттайки по суммарному обмерзанию");
-      RaportFill  ("Запуск оттайки по суммарному обмерзанию");
-      cout7 = 0;
-      Ottaika_START ();
+    if (isT4 && checkDefrostNeeded(st4) && defrost_controller.getCurrentState() == DefrostState::HEATING && Permit_Ottaika_StartOnTimer) {
+      Serial.println("Запрос оттайки по суммарному обмерзанию (FSM)");
+      RaportFill("Запрос оттайки по суммарному обмерзанию (FSM)");
+      defrost_controller.start();
     }
-    // if (cout7 >= Timer_OttaikaSTART * 60 && !Flag_OttaikaON && Permit_Ottaika_StartOnTimer) {                //Запуск оттайки по таймеру
-    //   Serial.println("Запуск оттайки по таймеру");
-    //   RaportFill  ("Запуск оттайки по таймеру");
-    //   cout7 = 0;
-    //   Ottaika_START ();
-    // }
-//cout7++;  //@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@   Only Test
     if (currentHz1 > 0 || !is_comp1) {
       cout7++;
-    }    
-
-    
-    if (Flag_OttaikaSTART && currentHz1 < 3 ) {         //  ПРОЦЕСС  ЗАПУСКА Оттайки после останова КОМПР 1
-      if (!is_comp1) {delay(4000);}
-      sR4 = 1; 
-      Serial.println("Включаем 4х-ходовый клапан");
-      sR8 = 1;   //  ТЭН поддона
-      Serial.println("ВКлючаем ТЭН поддона");
-      HZ1 = F1_min ; // F1_max
-      Flag_OttaikaSTART = 0;
     }
 
+    // 2. Входы для DefrostController: st6 = приток (внутр. теплообменник), st4 = фреон/испаритель (наруж.)
+    DefrostInput din;
+    din.indoorCoilTemp = st6;
+    din.outdoorCoilTemp = st4;
+    din.isCompressorRunning = (currentHz1 > 0);
 
-    if ( !Flag_OttaikaSTART &&  Flag_OttaikaON )  {       //  Процесс непосредственно оттайки
-       cout8 ++;
+    DefrostOutput dout = defrost_controller.update(millis(), din);
+
+    DefrostState curDefrostState = defrost_controller.getCurrentState();
+    if (curDefrostState != prevDefrostState) {
+      Serial.println("Defrost FSM: " + getDefrostStateName(prevDefrostState) + " -> " + getDefrostStateName(curDefrostState));
+      RaportFill("Defrost " + getDefrostStateName(curDefrostState));
+      prevDefrostState = curDefrostState;
     }
 
-    if (cout8 == Timer_OttaikaSTOP * 60 &&  !Flag_OttaikaSTOP ) {     // Стоп оттайки по таймеру
-      Serial.println("Выключение оттайки по таймеру");
-      RaportFill  ("Завершение оттайки по таймеру");
-      HZ1 = 0;
-      sR7 = 0;             // COMP 2 OFF
-      Flag_OttaikaSTOP = 1;
-      Flag_OttaikaSTART = 0;
-      cout8 = 0;
-    }
+    // Целевая позиция EEV для оттайки (EEVController в DEFROST ведёт EEV к этой позиции)
+    eev_controller.setDefrostTargetPosition(dout.eevPosition);
 
-    if (st2 > T2_onOttaika_max &&  !Flag_OttaikaSTOP ) {     // Стоп оттайки по T2
-
-      Serial.println("Выключение оттайки по T2");
-      RaportFill  ("Завершение оттайки по T2");
-
-      if (cout8 < 3){
-
-        Ottaika_STOP ();
-
-        Serial.println("");
-        Serial.println("***************************************************************************************");
-        Serial.println("Температура завершения оттайки T2 выбрана слишком низкая. Срочно поменяйте техперсонал!");
-        Serial.println("***************************************************************************************");
-        Serial.println("");
+    // 3. Применение выхода FSM к реле и компрессору
+    // В обычном HEATING не трогаем HZ1: им управляет основной регулятор.
+    // Иначе DefrostController может "замораживать" компрессор около 50%.
+    if (dout.isDefrosting) {
+      if (dout.compressorSpeed <= 0) {
+        HZ1 = 0;
+      } else if (dout.compressorSpeed <= 30) {
+        HZ1 = F1_min;
+      } else if (dout.compressorSpeed >= 80) {
+        HZ1 = F1_max;
       } else {
-
-          HZ1 = 0;
-          sR7 = 0;
-       
-          Flag_OttaikaSTOP = 1;
-          Flag_OttaikaSTART = 0;
-
+        HZ1 = F1_min + (dout.compressorSpeed - 30) * (F1_max - F1_min) / 50;
       }
+    }
+    sR4 = dout.fourWayValve ? 1 : 0;
+    sR5 = dout.indoorFan ? 1 : 0;
+    sR6 = dout.outdoorFan ? 1 : 0;
 
+    // Флаг оттайки для MQTT, airflow, eev_controller (defrost_mode).
+    // Держим true до полного завершения FSM (до возврата в HEATING),
+    // чтобы EEV не выходил из DEFROST раньше финальной фазы POST_DEFROST_WAIT.
+    Flag_OttaikaON = (curDefrostState != DefrostState::HEATING);
 
+    // Диагностика синхронизации Defrost FSM и EEV-контроллера (раз в 2 секунды).
+    static unsigned long lastDefrostSyncLog = 0;
+    if (millis() - lastDefrostSyncLog >= 2000) {
+      lastDefrostSyncLog = millis();
+      Serial.println(
+        "SYNC Defrost=" + getDefrostStateName(curDefrostState) +
+        ", Flag_OttaikaON=" + String((int)Flag_OttaikaON) +
+        ", EEV=" + getStateName(eev_controller.getState())
+      );
     }
 
-    if (Flag_OttaikaSTOP && Flag_OttaikaON && currentHz1 <  3)  {     //  Окончание процесса Оттайки запуск в рабочем режиме.
-
-      Serial.println("Завершение процесса оттайки. Запуск в рабочем режиме.");
-      Ottaika_STOP ();
-
+    // ТЭН поддона (sR8): 3 мин после оттайки; cout8 — счётчик секунд для MQTT defrost/timer
+    if (Flag_OttaikaON) {
+      if (!Flag_TenPoddona) {
+        cout8 = 0;
+        sR8 = 1;
+        TenPoddona_Millis = millis();
+        Flag_TenPoddona = 1;
+      } else {
+        cout8++;
+      }
+    } else {
+      if (Flag_TenPoddona && (millis() - TenPoddona_Millis) >= 180000) {
+        sR8 = 0;
+        Serial.println("ВЫКлючаем ТЭН поддона (FSM)");
+        Flag_TenPoddona = 0;
+      }
     }
-
-    if ((millis() - TenPoddona_Millis) >= 180000 &&  Flag_TenPoddona) {
-      sR8 = 0;
-      Serial.println("ВЫКлючаем ТЭН поддона");
-      Flag_TenPoddona = 0;
-
-    }
-
+    // EEV в оттайке: eev_controller в состоянии DEFROST ведёт позицию к dout.eevPosition (задано выше setDefrostTargetPosition).
   }       //   End of ОTTайка TН ПВУ
 
 
@@ -1096,12 +1096,13 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
         counter_Comp1 = 0;
         Flag_TurningOFF = false;
 
-        if (Flag_OttaikaON) {  // Если запущено оTTайка Tо завершаем досрочно
-          Serial.println("Завершение оTTайки досрочно");
-          flagOFF = 1;   // Команда завершение оTTайки
-          cout8 = 0;  // Tаймер 3 минуT оTключаем
-          Flag_OttaikaON = 0;  // разрешение на запуск Tаймера оTключаем
-          sR4 = 0;    // 4x ходовой
+        if (Flag_OttaikaON) {  // Если запущена оттайка — завершаем досрочно
+          Serial.println("Завершение оттайки досрочно");
+          flagOFF = 1;
+          defrost_controller.stop();
+          cout8 = 0;
+          Flag_OttaikaON = 0;
+          sR4 = 0;
         }
       }
       if (currentHz1 <= 0) {                        // Если компрессор окончаTельно оTключен

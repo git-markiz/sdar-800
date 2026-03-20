@@ -1,4 +1,5 @@
 #include "ha_config.h"
+#include "DefrostController.h"
 
 // Глобальные переменные для HA
 WiFiClient espClient;
@@ -48,6 +49,8 @@ void reconnectMQTT() {
       mqttClient.subscribe((base + "set/custom_exhaust_speed").c_str());
       mqttClient.subscribe((base + "set/eco_mode").c_str());
       mqttClient.subscribe((base + "set/damper_control").c_str());
+      // Manual defrost control: switch ON/OFF => START/STOP FSM (heat-only policy)
+      mqttClient.subscribe((base + "set/defrost_control").c_str());
       mqttClient.subscribe((base + "set/airflow_percent").c_str());
       mqttClient.subscribe((base + "set/airflow_diff").c_str());
       mqttClient.subscribe((base + "set/humidity_target_max").c_str());
@@ -90,6 +93,27 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   } else if (topicStr.endsWith("set/temperature")) {
     T_goal = message.toInt();
     regulator.setpoint = T_goal;
+    
+  } else if (topicStr.endsWith("set/defrost_control")) {
+    // Manual defrost control via HA:
+    // - heat-only: ignore in non-heating mode
+    // - START ignored while defrost already active
+    // - STOP works only in "heat" (per user requirement)
+    // Embedded policy: start only when defrost FSM gating is satisfied to ensure it begins immediately.
+    if (modeHP == 1) { // only in "heat"
+      if (message == "ON") {
+        // Ignore if defrost FSM is not in idle HEATING state yet.
+        if (defrost_controller.getCurrentState() == DefrostState::HEATING) {
+          // Ensure "starts immediately": require the same gating conditions used by the periodic update block.
+          if (SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK) {
+            Ottaika_START();
+          }
+        }
+      } else if (message == "OFF") {
+        // Cancel even if Flag_OttaikaON hasn't been updated yet.
+        Ottaika_STOP();
+      }
+    }
     
   // } else if (topicStr.endsWith("set/fan_supply_speed")) {
   //   fan_pr = getSafeFanSpeed(message.toInt());
@@ -196,12 +220,16 @@ void sendFanData() {
 void sendDefrostData() {
   String base_topic = String(mqttConfig.base_topic);
   mqttClient.publish((base_topic + "defrost/active").c_str(), Flag_OttaikaON ? "ON" : "OFF");
+  mqttClient.publish((base_topic + "defrost/state").c_str(), getDefrostStateName(defrost_controller.getCurrentState()).c_str());
   mqttClient.publish((base_topic + "defrost/supply_fan").c_str(), sR5 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/exhaust_fan").c_str(), sR6 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/four_way_valve").c_str(), sR4 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/drain_heater").c_str(), sR8 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/timer").c_str(), String(cout8).c_str());
   mqttClient.publish((base_topic + "defrost/exhaust_temp").c_str(), String(st2).c_str());
+  mqttClient.publish((base_topic + "defrost/outdoor_coil_temp").c_str(), String(st4).c_str());
+  mqttClient.publish((base_topic + "defrost/indoor_coil_temp").c_str(), String(st6).c_str());
+  mqttClient.publish((base_topic + "defrost/eev_target").c_str(), String(eev_controller.getDefrostTargetPosition()).c_str());
 }
 
 void sendEEVData() {

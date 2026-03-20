@@ -14,12 +14,19 @@
 // Таблица безопасного запуска
 // @todo как вариант 5минутный старт на 125 но можно "хлебнуть компрессором" 
 const EEVController::StartupPoint EEVController::startup_table[6] = {
-    {0,   4.0, 190},
-    {30,  4.5, 175},
-    {60,  5.0,  160},
-    {90,  6.0,  145},
-    {110, 7.0,  125},
-    {120, 13.5,  115}
+    {0,   4.0,  150},
+    {30,  4.5,  140},
+    {60,  5.0,  130},
+    {90,  6.0,  120},
+    {110, 7.0,  110},
+    {120, 13.5,  105}
+
+    // {0,   4.0, 190},
+    // {30,  4.5, 175},
+    // {60,  5.0,  160},
+    // {90,  6.0,  145},
+    // {110, 7.0,  125},
+    // {120, 13.5,  115}
     
     // {0,   12.0, 190},
     // {30,  10.3, 170},
@@ -33,6 +40,7 @@ const EEVController::StartupPoint EEVController::startup_table[6] = {
 EEVController::EEVController() {
     current_state = SystemState::IDLE;
     current_eev_position = 200; // Начальная позиция в idle
+    defrost_target_position_ = 0;
     state_start_time = millis();
     system_start_time = millis();
     last_correction_time = 0;
@@ -112,6 +120,20 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
         .adaptive_target_sh = adaptive.SH_opt
     };
     
+    // Принудительное состояние DEFROST по флагу оттайки
+    if (sensors.defrost_mode) {
+        if (current_state != SystemState::DEFROST) {
+            current_state = SystemState::DEFROST;
+            state_start_time = millis();
+            output.status_message = "EEV: переход в режим DEFROST";
+        }
+    } else if (current_state == SystemState::DEFROST) {
+        // После завершения оттайки возвращаемся в IDLE, затем штатный запуск
+        current_state = SystemState::IDLE;
+        state_start_time = millis();
+        output.status_message = "EEV: выход из DEFROST → IDLE";
+    }
+    
     // Проверка условий для перехода в IDLE
     if (shouldTransitionToIdle(sensors) && current_state != SystemState::IDLE) {
         current_state = SystemState::IDLE;
@@ -164,83 +186,65 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
             handleSafetyHold(sensors, output);
             break;
 
-        // case SystemState::DEFROST:
-        //     handleDefrost(sensors, output);
-        //     break;
+        case SystemState::DEFROST:
+            handleDefrost(sensors, output);
+            break;
     }
     
     // Обновляем позицию EEV
     if (output.eev_correction != 0) {
         int new_position = current_eev_position + output.eev_correction;
-        
-        // ПРОВЕРКА ГРАНИЦ
-        if (new_position < config.eev_min) {
-            output.eev_correction = config.eev_min - current_eev_position;
+        int pos_min = (current_state == SystemState::DEFROST) ? 0 : config.eev_min;
+        int pos_max = (current_state == SystemState::DEFROST) ? 500 : config.eev_max;
+
+        if (new_position < pos_min) {
+            output.eev_correction = pos_min - current_eev_position;
             output.status_message += " (достигнут минимум)";
         }
-        else if (new_position > config.eev_max) {
-            output.eev_correction = config.eev_max - current_eev_position;
+        else if (new_position > pos_max) {
+            output.eev_correction = pos_max - current_eev_position;
             output.status_message += " (достигнут максимум)";
         }
-        
-        // Применяем коррекцию
+
         current_eev_position += output.eev_correction;
         output.eev_position = current_eev_position;
         last_correction_time = millis();
     }
 }
 
-// Обработчик режима оттайки
-// void EEVController::handleDefrost(const SensorData& sensors, ControlOutput& output) {
-//     unsigned long defrost_time = (millis() - state_start_time) / 60000; // минуты
+void EEVController::setDefrostTargetPosition(int position) {
+    defrost_target_position_ = position;
+}
 
-//     if (current_eev_position != config.defrost_eev_position) {
-//         output.eev_correction = config.defrost_eev_position - current_eev_position;
-//     }
-    
-//     // // 1. Проверка таймаута
-//     // if (defrost_time >= config.defrost_timeout_min) {
-//     //     stopDefrost();
-//     //     output.status_message = "✅ Оттайка завершена по таймауту";
-//     //     return;
-//     // }
-    
-//     // // 2. Проверка датчиков для выхода из оттайки
-//     // if (sensors.evaporator_out >= sensors.defrost_target) {
-//     //     stopDefrost();
-//     //     output.status_message = "✅ Оттайка завершена по температуре";
-//     //     return;
-//     // }
-    
-//     // // 3. Движем EEV к позиции оттайки
-//     // int target_pos = config.defrost_eev_position;
-//     // int correction = target_pos - current_eev_position;
-    
-//     // if (abs(correction) > 5) {
-//     //     correction = constrain(correction, -20, 20);
-//     //     output.eev_correction = correction;
-//     // }
-//     // output.eev_correction = 0;
-//     output.status_message = "🔥 Оттайка: " + String(defrost_time);
-// }
+int EEVController::getDefrostTargetPosition() const {
+    return defrost_target_position_;
+}
+
+// Обработчик режима оттайки: ведём EEV к целевой позиции от DefrostController
+void EEVController::handleDefrost(const SensorData& sensors, ControlOutput& output) {
+    (void)sensors;
+    unsigned long defrost_time_s = (millis() - state_start_time) / 1000;
+    int target = defrost_target_position_;
+    int correction = target - current_eev_position;
+    if (correction != 0) {
+        correction = constrain(correction, -config.eev_max_step, config.eev_max_step);
+        output.eev_correction = correction;
+    }
+    output.status_message = "Defrost pos=" + String(target) + " t=" + String(defrost_time_s) + "s";
+}
 
 // Проверка условий для перехода в IDLE
 bool EEVController::shouldTransitionToIdle(const SensorData& sensors) {
-    // Не переходить в IDLE при оттайке
-    // if (current_state == SystemState::DEFROST) {
-    //     return false;
-    // }
+    // Не переходить в IDLE во время оттайки (включая фазы с остановкой компрессора).
+    if (current_state == SystemState::DEFROST || sensors.defrost_mode) {
+        return false;
+    }
     // Условия для перехода в IDLE:
     // 1. Система выключена или 2. Компрессор не работает
     if (!sensors.system_enabled || !sensors.compressor_running || sensors.compressor_rpm <= 0) {
         adaptive.SH_opt = config.target_superheat; // сброс уставки на дефолтную
         return true;
     }
-    
-    // 3. Режим оттайки (если есть такой флаг)
-    // if (sensors.defrost_mode) {
-    //     return true;
-    // }
     
     return false;
 }
@@ -568,70 +572,79 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
         }
     }
 
+    // Во время оттайки SH (T2-T4) часто ведет себя нестабильно из-за смены режима/фаз.
+    // Чтобы не прерывать оттайку "критическим SH", отключаем SH-based триггеры safety.
+    const bool in_defrost = sensors.defrost_mode || (current_state == SystemState::DEFROST);
+    if (in_defrost) {
+        tracking_max_sh = false;
+        max_sh_before_drop = 0;
+    }
+
     float current_sh = getCurrentSuperheat(sensors);
 
     // 4. Экстренная авария по абсолютному значению
-    if (current_sh <= 2.0f) {
-        output.status_message = "⚠️ Критический SH: " + String(current_sh, 1) + "°C";
-        return true;
-    }
-
-
-    // 1. Расчет скорости изменения SH
-    // 2. Предсказание на 60 секунды вперед
-    float sh_rate, predicted_sh;
-    monitorSHRate(current_sh, &sh_rate, &predicted_sh);
-        
-    // @todo с максимумом перед падениемполусается не очень из-за перегрева
-    // как вариант брать пониженное и в адаптации к нему приходить
-    // Начинаем отслеживать максимум при нормальной скорости
-    if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
-        tracking_max_sh = true;
-        max_sh_before_drop = current_sh;
-    }
-    
-    // Обновляем максимум если SH растет
-    if (tracking_max_sh && current_sh > max_sh_before_drop) {
-        max_sh_before_drop = current_sh;
-    }
-    
-    // Сбрасываем отслеживание при начале падения
-    if (sh_rate < -0.05f) { // Начало падения
-        tracking_max_sh = false;
-    }
-
-    // 3. Авария по скорости - переход в режим адаптации
-    // а) Падает быстро И предсказание опасно
-    // б) Или уже опасно низкий
-    if (sh_rate < -0.05f && predicted_sh < 0.0f) { // < 3.0f
-        output.status_message = "⚠️ Опасная тенденция SH: " + 
-                                String(current_sh, 1) + "°C → " + 
-                                String(predicted_sh, 1) + "°C через 60 сек";
-
-        if (max_sh_before_drop > 0) {
-            // Новая уставка = максимум перед падением - 10%
-            float new_target = max_sh_before_drop * 0.8f; 
-            
-            adaptive.SH_opt = calculateBaseTargetSH(new_target, sensors);
-
-            output.status_message += ", новая база=" + String(adaptive.SH_opt, 1) + "°C";
-            Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
-                            "°C, новая база=" + String(adaptive.SH_opt, 1) + "°C");
-            
-            // Сброс для следующего цикла
-            max_sh_before_drop = 0;
-
+    if (!in_defrost) {
+        if (current_sh <= 2.0f) {
+            output.status_message = "⚠️ Критический SH: " + String(current_sh, 1) + "°C";
+            return true;
         }
-        //  else { // это путь через прикрытие на 15 и стабилизацию. по максимальному суперперегреву (выше) надо тестить. ещё в разработке
-            if (current_state != SystemState::ADAPTING &&
-                current_state != SystemState::STABILIZING
-            ) {
-                Serial.println("🔄 Переход в режим адаптации SH");
-                current_state = SystemState::ADAPTING;
-                state_start_time = millis();
+
+        // 1. Расчет скорости изменения SH
+        // 2. Предсказание на 60 секунды вперед
+        float sh_rate, predicted_sh;
+        monitorSHRate(current_sh, &sh_rate, &predicted_sh);
+        
+        // @todo с максимумом перед падениемполусается не очень из-за перегрева
+        // как вариант брать пониженное и в адаптации к нему приходить
+        // Начинаем отслеживать максимум при нормальной скорости
+        if (sh_rate > -0.02f && !tracking_max_sh) { // SH стабилен или растет
+            tracking_max_sh = true;
+            max_sh_before_drop = current_sh;
+        }
+        
+        // Обновляем максимум если SH растет
+        if (tracking_max_sh && current_sh > max_sh_before_drop) {
+            max_sh_before_drop = current_sh;
+        }
+        
+        // Сбрасываем отслеживание при начале падения
+        if (sh_rate < -0.05f) { // Начало падения
+            tracking_max_sh = false;
+        }
+
+        // 3. Авария по скорости - переход в режим адаптации
+        // а) Падает быстро И предсказание опасно
+        // б) Или уже опасно низкий
+        if (sh_rate < -0.05f && predicted_sh < 0.0f) { // < 3.0f
+            output.status_message = "⚠️ Опасная тенденция SH: " + 
+                                    String(current_sh, 1) + "°C → " + 
+                                    String(predicted_sh, 1) + "°C через 60 сек";
+
+            if (max_sh_before_drop > 0) {
+                // Новая уставка = максимум перед падением - 10%
+                float new_target = max_sh_before_drop * 0.8f; 
+                
+                adaptive.SH_opt = calculateBaseTargetSH(new_target, sensors);
+
+                output.status_message += ", новая база=" + String(adaptive.SH_opt, 1) + "°C";
+                Serial.println("✅🔄 Новая уставка: max_SH=" + String(max_sh_before_drop, 1) + 
+                                "°C, новая база=" + String(adaptive.SH_opt, 1) + "°C");
+                
+                // Сброс для следующего цикла
+                max_sh_before_drop = 0;
+
             }
-        // }
-        return true;
+            //  else { // это путь через прикрытие на 15 и стабилизацию. по максимальному суперперегреву (выше) надо тестить. ещё в разработке
+                if (current_state != SystemState::ADAPTING &&
+                    current_state != SystemState::STABILIZING
+                ) {
+                    Serial.println("🔄 Переход в режим адаптации SH");
+                    current_state = SystemState::ADAPTING;
+                    state_start_time = millis();
+                }
+            // }
+            return true;
+        }
     }
         
     // 6. Опасная температура конденсатора 

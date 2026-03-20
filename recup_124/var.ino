@@ -354,7 +354,7 @@ String getStateName(SystemState state) {
         case SystemState::FAULT: return "Авария";
         case SystemState::SAFETY_HOLD: return "Защита";
         case SystemState::ADAPTING: return "Адаптация";
-        // case SystemState::DEFROST: return "Оттайка";
+        case SystemState::DEFROST: return "Оттайка";
         default: return "Неизвестно";
     }
 }
@@ -641,9 +641,24 @@ void workERV_old() {
 
 
 //---------------------------------------------------------
+// Оттайка: обёртки для совместимости; основная логика — DefrostController (FSM) в recup_124.ino
 
+void Ottaika_START() {
+  defrost_controller.start();
+}
 
+void Ottaika_STOP() {
+  defrost_controller.stop();
+  Flag_OttaikaON = 0;
+  sR4 = 0;
+  sR5 = 1;
+  sR6 = 1;
+  cout8 = 0;
+  TenPoddona_Millis = millis();
+  Flag_TenPoddona = 1;
+}
 
+//---------------------------------------------------------
 
 
 void resetValues() {    //   Обнуление счетчиков и реле
@@ -721,20 +736,14 @@ void startHP() {
       count_Otkat = 0;
       count_STOP_OnFault = 1;
 
-   
-      if (Flag_OttaikaON) {     //  Выключение оттайки если была
-      Flag_OttaikaON = 0;  
-      Flag_OttaikaSTART = 0; 
-      Flag_OttaikaSTOP = 1;
-      // AnalogUstav2 = voltageMaxRPM2;
-      // sR6 = 1; fan
-      fan2 = "1";
-      cout8 = 0;     
-      cout7 = 0;
-      TenPoddona_Millis = millis();
-      Flag_TenPoddona = 1;       
-      T3_T2_delay_Millis = millis();      
-      }
+      // При авариях нельзя оставлять DEFROST-состояние “залипшим”.
+      // DefrostController.update() может больше не вызываться, поэтому EEV будет ориентироваться
+      // на Flag_OttaikaON (через sensors.defrost_mode). Явно гасим defrost/тэн/таймер и останавливаем FSM.
+      Flag_OttaikaON = 0;
+      cout8 = 0;
+      Flag_TenPoddona = 0;
+      sR8 = 0;
+      defrost_controller.stop();
 
       if (currentHz1 == 0 && modeHP == 1) {
         sR4 = 0;
@@ -745,56 +754,6 @@ void startHP() {
 
   }
 //----------------------------
-
-void Ottaika_START () {
-
-      Flag_OttaikaON = 1;  
-      Flag_OttaikaSTART = 1;  //команда запуска оTTайки
-      Flag_OttaikaSTOP = 0;
-      // AnalogUstav2 = voltageMinRPM2;
-      sR5 = 0;
-      sR6 = 0;
-      // fan1 = "0";
-      fan2 = "0";
-//      startREG = 0;  // оTключаем регуляTор
-      HZ1 = 0;
-      tenDog2 = "0";
-      sR2 = 0;
-      tenDog1 = "0";
-      sR1 = 0;
-      sR7 = 0;             // COMP 2 OFF
-      compWork2 = "0";
-      cout8 = 0;  
-
-      // // Переводим EEV контроллер в DEFROST 
-      eev_controller.forceState(SystemState::IDLE);   
-
-}
-//======================================
-void Ottaika_STOP (){
-
-      Flag_OttaikaON = 0;  
-      Flag_OttaikaSTART = 0; 
-      Flag_OttaikaSTOP = 1;
-      if (!is_comp1) {delay(4000);}
-      sR4 = 0;
-      sR5 = 1; // fan      
-      sR6 = 1;
-
- //     if (Permit_comp2)  {sR7 = 1; }            // COMP 2 ON
-      cout8 = 0;     
-      cout7 = 0;
-      TenPoddona_Millis = millis();
-      Flag_TenPoddona = 1;       
-      T3_T2_delay_Millis = millis();
-
-    // // Возвращаем EEV контроллер в нормальный режим
-    eev_controller.forceState(SystemState::IDLE);
-    
-}
-//======================================
-
-
 
 void RaportFill (String raport_plus){
 

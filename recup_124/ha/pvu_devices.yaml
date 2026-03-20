@@ -152,6 +152,19 @@ mqtt:
       device:
         identifiers: ["sundue_sdar800"]
 
+    - name: "Оттайка вручную (START/STOP)"
+      unique_id: "sundue_defrost_manual_20"
+      # Команда отдельно, состояние отдельно:
+      # - state_topic читает текущее состояние от ESP32
+      # - command_topic отправляет START/STOP
+      state_topic: "sundue/sdar-800/defrost/active"
+      command_topic: "sundue/sdar-800/set/defrost_control"
+      payload_on: "ON"
+      payload_off: "OFF"
+      icon: "mdi:snowflake-melt"
+      device:
+        identifiers: ["sundue_sdar800"]
+
   # Бинарные сенсоры
   binary_sensor:
     - name: "Режим оттайки"
