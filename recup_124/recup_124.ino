@@ -213,7 +213,6 @@ bool BLE_connect = 0;
 // настройки для HA -
 #include "ha_config.h"
 
-
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <Update.h>
@@ -223,6 +222,7 @@ bool BLE_connect = 0;
 #include <string.h>
 #include <GParser.h>
 #include "GyverPID.h"
+#include "app/application_core.h"
 
 #include "eev_controller.h"
 EEVController eev_controller;
@@ -454,13 +454,17 @@ humidity_hysteresis = 2.0;
 airflow_min_health = 30;    // Минимальный санитарный воздухообмен 30%
 airflow_max_limit = 80;     // Максимальный при контроле влажности 80%
 
-
   pinMode(0, INPUT_PULLUP);
+
+  // Runtime integration of ApplicationCore (feature-flagged internals preserve legacy defaults).
+  g_app.init();
 }   //  End of SETUP
 
 
 
 void loop() {
+  // Keep ApplicationCore tick active in live runtime path.
+  g_app.tick(millis());
 
   if (millis() - previousMillis >= 166) {  // Основная рабоTа вTоричных сисTем
 
