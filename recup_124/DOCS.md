@@ -4,6 +4,8 @@
 
 **Платформа:** ESP32 (Arduino framework).
 
+**Верификация компиляции (для агентов):** Скрипт `compile.ps1` использует Arduino CLI. Установка: [arduino-cli](https://github.com/arduino/arduino-cli/releases) → `arduino-cli core update-index` → `arduino-cli core install esp32:esp32`. Если агенты запускаются в sandbox (Arduino CLI недоступен) — см. `docs/AGENT_COMPILE_SETUP.md` (Command Allowlist).
+
 ---
 
 ## 1. Назначение

@@ -79,8 +79,8 @@ public:
 };
 
 
-// Перечисление состояний системы
-enum class SystemState {
+// Перечисление состояний EEV (EevState — отдельно от app::SystemState struct)
+enum class EevState {
     IDLE,           // Ожидание (компрессор выключен)
     STARTUP,        // Запуск системы
     STABILIZING,    // Стабилизация после запуска
@@ -113,7 +113,7 @@ struct ControlOutput {
     int eev_correction;     // Коррекция для EEV
     int compressor_speed;   // Рекомендуемые обороты
     float target_sh;        // Целевой суперперегрев
-    SystemState state;      // Текущее состояние
+    EevState state;        // Текущее состояние
     String status_message;  // Статусное сообщение
     bool safety_triggered;  // Флаг срабатывания защиты
     float adaptive_target_sh; // Адаптивная уставка SH
@@ -123,7 +123,7 @@ struct ControlOutput {
 class EEVController {
 private:
     // Внутреннее состояние
-    SystemState current_state;
+    EevState current_state;
     unsigned long state_start_time;
     unsigned long system_start_time;
     unsigned long last_correction_time;
@@ -224,9 +224,9 @@ public:
     void setPIDParams(float kp, float ki, float kd);
     
     // Состояние системы
-    SystemState getState() const;
+    EevState getState() const;
     void resetToIdle();
-    void forceState(SystemState new_state);
+    void forceState(EevState new_state);
     
     /** Целевая позиция EEV в режиме оттайки (задаётся из DefrostController). */
     void setDefrostTargetPosition(int position);

@@ -1,3 +1,5 @@
+#include "src/domain/defrost_legacy_shim.h"
+
 void initSD() {
   bool sd = 1;
   while (sd) {
@@ -345,16 +347,16 @@ void Print_test() {
 
 
 // Вспомогательная функция для отображения состояния
-String getStateName(SystemState state) {
+String getStateName(EevState state) {
     switch(state) {
-        case SystemState::IDLE: return "Ожидание";
-        case SystemState::STARTUP: return "Запуск";
-        case SystemState::STABILIZING: return "Стабилизация";
-        case SystemState::RUNNING: return "Рабочий";
-        case SystemState::FAULT: return "Авария";
-        case SystemState::SAFETY_HOLD: return "Защита";
-        case SystemState::ADAPTING: return "Адаптация";
-        case SystemState::DEFROST: return "Оттайка";
+        case EevState::IDLE: return "Ожидание";
+        case EevState::STARTUP: return "Запуск";
+        case EevState::STABILIZING: return "Стабилизация";
+        case EevState::RUNNING: return "Рабочий";
+        case EevState::FAULT: return "Авария";
+        case EevState::SAFETY_HOLD: return "Защита";
+        case EevState::ADAPTING: return "Адаптация";
+        case EevState::DEFROST: return "Оттайка";
         default: return "Неизвестно";
     }
 }
@@ -401,7 +403,7 @@ void workERV() {
           
           // Логирование
 
-          SystemState eev_state = eev_controller.getState();
+          EevState eev_state = eev_controller.getState();
           
           Serial.println("🎛️ EEV Контроллер: ");
           Serial.println("   Состояние: " + getStateName(eev_state));
@@ -604,7 +606,7 @@ void workERV_old() {
                           
                           // Логирование
 
-                          SystemState eev_state = eev_controller.getState();
+                          EevState eev_state = eev_controller.getState();
                           
                           Serial.println("🎛️ EEV Контроллер: ");
                           Serial.println("   Состояние: " + getStateName(eev_state));
@@ -644,11 +646,11 @@ void workERV_old() {
 // Оттайка: обёртки для совместимости; основная логика — DefrostController (FSM) в recup_124.ino
 
 void Ottaika_START() {
-  defrost_controller.start();
+  DEFROST_START();
 }
 
 void Ottaika_STOP() {
-  defrost_controller.stop();
+  DEFROST_STOP();
   Flag_OttaikaON = 0;
   sR4 = 0;
   sR5 = 1;
@@ -721,7 +723,7 @@ void startHP() {
 
   }
     // EEV контроллер в режим запуска
-    eev_controller.forceState(SystemState::STARTUP);
+    EEV_FORCE_STATE(EevState::STARTUP);
 
 }
 
@@ -743,13 +745,13 @@ void startHP() {
       cout8 = 0;
       Flag_TenPoddona = 0;
       sR8 = 0;
-      defrost_controller.stop();
+      DEFROST_STOP();
 
       if (currentHz1 == 0 && modeHP == 1) {
         sR4 = 0;
       }      
     // Возвращаем EEV контроллер в нормальный режим
-    eev_controller.forceState(SystemState::IDLE);
+    EEV_FORCE_STATE(EevState::IDLE);
 
 
   }

@@ -1,5 +1,6 @@
 #include "ha_config.h"
 #include "DefrostController.h"
+#include "src/domain/defrost_legacy_shim.h"
 
 // Глобальные переменные для HA
 WiFiClient espClient;
@@ -103,7 +104,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     if (modeHP == 1) { // only in "heat"
       if (message == "ON") {
         // Ignore if defrost FSM is not in idle HEATING state yet.
-        if (defrost_controller.getCurrentState() == DefrostState::HEATING) {
+        if (DEFROST_GET_STATE() == DefrostState::HEATING) {
           // Ensure "starts immediately": require the same gating conditions used by the periodic update block.
           if (SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK) {
             Ottaika_START();
@@ -220,7 +221,7 @@ void sendFanData() {
 void sendDefrostData() {
   String base_topic = String(mqttConfig.base_topic);
   mqttClient.publish((base_topic + "defrost/active").c_str(), Flag_OttaikaON ? "ON" : "OFF");
-  mqttClient.publish((base_topic + "defrost/state").c_str(), getDefrostStateName(defrost_controller.getCurrentState()).c_str());
+  mqttClient.publish((base_topic + "defrost/state").c_str(), getDefrostStateName(DEFROST_GET_STATE()).c_str());
   mqttClient.publish((base_topic + "defrost/supply_fan").c_str(), sR5 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/exhaust_fan").c_str(), sR6 ? "ON" : "OFF");
   mqttClient.publish((base_topic + "defrost/four_way_valve").c_str(), sR4 ? "ON" : "OFF");

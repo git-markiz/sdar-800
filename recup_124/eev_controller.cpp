@@ -10,6 +10,7 @@
 
 // eev_controller.cpp - Реализация инкапсулированного контроллера EEV
 #include "eev_controller.h"
+#include "src/domain/domain_feature_flags.h"
 
 // Таблица безопасного запуска
 // @todo как вариант 5минутный старт на 125 но можно "хлебнуть компрессором" 
@@ -38,7 +39,7 @@ const EEVController::StartupPoint EEVController::startup_table[6] = {
 
 // Конструктор
 EEVController::EEVController() {
-    current_state = SystemState::IDLE;
+    current_state = EevState::IDLE;
     current_eev_position = 200; // Начальная позиция в idle
     defrost_target_position_ = 0;
     state_start_time = millis();
@@ -94,7 +95,7 @@ EEVController::EEVController() {
 
 // Инициализация
 void EEVController::initialize() {
-    current_state = SystemState::IDLE;
+    current_state = EevState::IDLE;
     state_start_time = millis();
     system_start_time = millis();
     current_eev_position = config.idle_eev_position;
@@ -121,22 +122,37 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     };
     
     // Принудительное состояние DEFROST по флагу оттайки
+#if FF_S4_EEV_SERVICE
+    // Guard (S4): не переходить в DEFROST из SAFETY_HOLD — защита имеет приоритет
     if (sensors.defrost_mode) {
-        if (current_state != SystemState::DEFROST) {
-            current_state = SystemState::DEFROST;
+        if (current_state == EevState::SAFETY_HOLD) {
+            output.status_message = "EEV: DEFROST blocked, in SAFETY_HOLD";
+            // не переходим в DEFROST
+        } else if (current_state != EevState::DEFROST) {
+            current_state = EevState::DEFROST;
             state_start_time = millis();
             output.status_message = "EEV: переход в режим DEFROST";
         }
-    } else if (current_state == SystemState::DEFROST) {
+    } else if (current_state == EevState::DEFROST) {
+#else
+    // Legacy: без блокировки DEFROST из SAFETY_HOLD
+    if (sensors.defrost_mode) {
+        if (current_state != EevState::DEFROST) {
+            current_state = EevState::DEFROST;
+            state_start_time = millis();
+            output.status_message = "EEV: переход в режим DEFROST";
+        }
+    } else if (current_state == EevState::DEFROST) {
+#endif
         // После завершения оттайки возвращаемся в IDLE, затем штатный запуск
-        current_state = SystemState::IDLE;
+        current_state = EevState::IDLE;
         state_start_time = millis();
         output.status_message = "EEV: выход из DEFROST → IDLE";
     }
     
     // Проверка условий для перехода в IDLE
-    if (shouldTransitionToIdle(sensors) && current_state != SystemState::IDLE) {
-        current_state = SystemState::IDLE;
+    if (shouldTransitionToIdle(sensors) && current_state != EevState::IDLE) {
+        current_state = EevState::IDLE;
         state_start_time = millis();
         output.status_message = "Переход в режим ожидания (IDLE)";
     }
@@ -144,8 +160,8 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     // Проверка безопасности (высший приоритет)
     if (checkSafety(sensors, output)) {
         output.safety_triggered = true;
-        if (current_state != SystemState::ADAPTING &&
-            current_state != SystemState::STABILIZING ) {
+        if (current_state != EevState::ADAPTING &&
+            current_state != EevState::STABILIZING ) {
             handleSafety(sensors, output);
             return;
         }
@@ -154,39 +170,39 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     
     // Обработка по текущему состоянию
     switch (current_state) {
-        case SystemState::IDLE:
+        case EevState::IDLE:
             handleIdle(sensors, output);
             break;
             
-        case SystemState::STARTUP:
+        case EevState::STARTUP:
             handleStartup(sensors, output);
             break;
             
-        case SystemState::STABILIZING:
+        case EevState::STABILIZING:
             handleStabilizing(sensors, output);
             break;
 
-        case SystemState::RUNNING:
+        case EevState::RUNNING:
             // Проверяем изменение нагрузки
             // checkLoadChange(sensors);
             handleRunning(sensors, output);
             break;
 
-        case SystemState::ADAPTING:
+        case EevState::ADAPTING:
             handleAdaptation(sensors, output);
             break;
             
-        case SystemState::FAULT:
+        case EevState::FAULT:
             // В аварийных состояниях не делаем коррекций
             output.eev_correction = 0;
             output.status_message = "Система в аварийном режиме";
             break;
 
-        case SystemState::SAFETY_HOLD:
+        case EevState::SAFETY_HOLD:
             handleSafetyHold(sensors, output);
             break;
 
-        case SystemState::DEFROST:
+        case EevState::DEFROST:
             handleDefrost(sensors, output);
             break;
     }
@@ -194,8 +210,8 @@ void EEVController::update(const SensorData& sensors, ControlOutput& output) {
     // Обновляем позицию EEV
     if (output.eev_correction != 0) {
         int new_position = current_eev_position + output.eev_correction;
-        int pos_min = (current_state == SystemState::DEFROST) ? 0 : config.eev_min;
-        int pos_max = (current_state == SystemState::DEFROST) ? 500 : config.eev_max;
+        int pos_min = (current_state == EevState::DEFROST) ? 0 : config.eev_min;
+        int pos_max = (current_state == EevState::DEFROST) ? 500 : config.eev_max;
 
         if (new_position < pos_min) {
             output.eev_correction = pos_min - current_eev_position;
@@ -236,7 +252,7 @@ void EEVController::handleDefrost(const SensorData& sensors, ControlOutput& outp
 // Проверка условий для перехода в IDLE
 bool EEVController::shouldTransitionToIdle(const SensorData& sensors) {
     // Не переходить в IDLE во время оттайки (включая фазы с остановкой компрессора).
-    if (current_state == SystemState::DEFROST || sensors.defrost_mode) {
+    if (current_state == EevState::DEFROST || sensors.defrost_mode) {
         return false;
     }
     // Условия для перехода в IDLE:
@@ -282,7 +298,7 @@ void EEVController::handleIdle(const SensorData& sensors, ControlOutput& output)
         sensors.compressor_rpm > 0) {
         
         // Переход к запуску
-        current_state = SystemState::STARTUP;
+        current_state = EevState::STARTUP;
         state_start_time = millis();
         system_start_time = millis();
         output.status_message = "Запуск системы...";
@@ -322,7 +338,7 @@ void EEVController::handleStartup(const SensorData& sensors, ControlOutput& outp
     
     // Проверка, не вернулись ли мы в IDLE
     if (shouldTransitionToIdle(sensors)) {
-        current_state = SystemState::IDLE;
+        current_state = EevState::IDLE;
         output.status_message = "Прерван запуск - переход в IDLE";
         return;
     }
@@ -357,7 +373,7 @@ void EEVController::handleStartup(const SensorData& sensors, ControlOutput& outp
     
     // Переход к стабилизации через 3 минуты
     if (runtime > 180 ) {
-        current_state = SystemState::STABILIZING;
+        current_state = EevState::STABILIZING;
         state_start_time = millis();
         output.status_message = "✅ Запуск завершен, переход к стабилизации";
     }
@@ -369,7 +385,7 @@ void EEVController::handleStabilizing(const SensorData& sensors, ControlOutput& 
     
     // Проверка, не вернулись ли мы в IDLE
     if (shouldTransitionToIdle(sensors)) {
-        current_state = SystemState::IDLE;
+        current_state = EevState::IDLE;
         output.status_message = "Переход в IDLE (компрессор остановлен)";
         return;
     }
@@ -385,7 +401,7 @@ void EEVController::handleStabilizing(const SensorData& sensors, ControlOutput& 
         output.status_message = "⚠️ Стабилизация провалилась, переходим и пробуем ПИД как есть";
         adaptive.SH_opt = calculateBaseTargetSH(current_sh, sensors); // -0.1
 
-        current_state = SystemState::RUNNING;
+        current_state = EevState::RUNNING;
         state_start_time = millis();
         return;
     }
@@ -409,7 +425,7 @@ void EEVController::handleStabilizing(const SensorData& sensors, ControlOutput& 
         // }
         adaptive.SH_opt = calculateBaseTargetSH(current_sh, sensors); // -0.1
 
-        current_state = SystemState::RUNNING;
+        current_state = EevState::RUNNING;
         state_start_time = millis();
         Serial.println("✅ Стабилизация: SH стабилизирован, база=" + 
                     String(adaptive.SH_opt, 1) + "°C");
@@ -423,7 +439,7 @@ void EEVController::handleRunning(const SensorData& sensors, ControlOutput& outp
     
     // Проверка, не вернулись ли мы в IDLE
     if (shouldTransitionToIdle(sensors)) {
-        current_state = SystemState::IDLE;
+        current_state = EevState::IDLE;
         output.status_message = "Переход в IDLE (компрессор остановлен)";
         return;
     }
@@ -496,8 +512,8 @@ void EEVController::checkLoadChange(const SensorData& sensors) {
 //     adaptive.SH_opt = calculateBaseTargetSH(new_SH_opt, (float)sensors.compressor_rpm);
     
 //     // 3. Возвращаемся в рабочий режим
-//     // current_state = SystemState::STABILIZING;
-//     current_state = SystemState::RUNNING;
+//     // current_state = EevState::STABILIZING;
+//     current_state = EevState::RUNNING;
 //     state_start_time = millis();
         
 //     output.status_message = "✅ Новая уставка SH: " + String(adaptive.SH_opt, 1) + "°C";
@@ -537,7 +553,7 @@ void EEVController::handleAdaptation(const SensorData& sensors, ControlOutput& o
     //     output.eev_correction = 5; // Закрываем
     // } 
 
-        current_state = SystemState::STABILIZING;
+        current_state = EevState::STABILIZING;
         state_start_time = millis();    
 }
 
@@ -557,15 +573,15 @@ void EEVController::resetAdaptiveSettings(float outdoor_temp) {
 bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output) {
 
         // Игнорировать проверки в нерабочих состояниях
-    if (current_state == SystemState::IDLE || 
-        current_state == SystemState::FAULT || 
-        current_state == SystemState::SAFETY_HOLD ) {
-        // current_state == SystemState::DEFROST) {
+    if (current_state == EevState::IDLE || 
+        current_state == EevState::FAULT || 
+        current_state == EevState::SAFETY_HOLD ) {
+        // current_state == EevState::DEFROST) {
         return false;
     }
     
     // Игнорировать первые 120 секунд после перехода в STARTUP
-    if (current_state == SystemState::STARTUP) {
+    if (current_state == EevState::STARTUP) {
         unsigned long startup_time = millis() - system_start_time;
         if (startup_time < 120000) {
             return false; // Игнорировать проверки первые 120 секунд
@@ -574,7 +590,7 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
 
     // Во время оттайки SH (T2-T4) часто ведет себя нестабильно из-за смены режима/фаз.
     // Чтобы не прерывать оттайку "критическим SH", отключаем SH-based триггеры safety.
-    const bool in_defrost = sensors.defrost_mode || (current_state == SystemState::DEFROST);
+    const bool in_defrost = sensors.defrost_mode || (current_state == EevState::DEFROST);
     if (in_defrost) {
         tracking_max_sh = false;
         max_sh_before_drop = 0;
@@ -635,11 +651,11 @@ bool EEVController::checkSafety(const SensorData& sensors, ControlOutput& output
 
             }
             //  else { // это путь через прикрытие на 15 и стабилизацию. по максимальному суперперегреву (выше) надо тестить. ещё в разработке
-                if (current_state != SystemState::ADAPTING &&
-                    current_state != SystemState::STABILIZING
+                if (current_state != EevState::ADAPTING &&
+                    current_state != EevState::STABILIZING
                 ) {
                     Serial.println("🔄 Переход в режим адаптации SH");
-                    current_state = SystemState::ADAPTING;
+                    current_state = EevState::ADAPTING;
                     state_start_time = millis();
                 }
             // }
@@ -664,10 +680,10 @@ return false;
         
         if (cond_rate > 0.01f && sensors.condenser_temp > 40.0f) {
 
-            if (current_state != SystemState::ADAPTING &&
-                current_state != SystemState::STABILIZING
+            if (current_state != EevState::ADAPTING &&
+                current_state != EevState::STABILIZING
              ) {
-                current_state = SystemState::ADAPTING;
+                current_state = EevState::ADAPTING;
                 state_start_time = millis();
                 
                 // Снижаем уставку SH для снижения нагрузки
@@ -711,7 +727,7 @@ void EEVController::handleSafety(const SensorData& sensors, ControlOutput& outpu
     current_eev_position += output.eev_correction;
 
     // Переходим в состояние безопасности
-    current_state = SystemState::SAFETY_HOLD;
+    current_state = EevState::SAFETY_HOLD;
     state_start_time = millis();
     
     Serial.println("🚨 " + output.status_message + " - EEV закрыт на " + 
@@ -742,7 +758,7 @@ void EEVController::handleSafetyHold(const SensorData& sensors, ControlOutput& o
     bool system_ok = sensors.system_enabled && sensors.compressor_running;
     
     if (sh_ok && condenser_ok && system_ok) {
-        current_state = SystemState::RUNNING;
+        current_state = EevState::RUNNING;
         state_start_time = millis();
         
         output.status_message = "🔄 Выход из SAFETY_HOLD → RUNNING";
@@ -944,12 +960,12 @@ void EEVController::setPIDParams(float kp, float ki, float kd) {
 }
 
 // Методы управления состоянием (добавлен resetToIdle)
-SystemState EEVController::getState() const {
+EevState EEVController::getState() const {
     return current_state;
 }
 
 void EEVController::resetToIdle() {
-    current_state = SystemState::IDLE;
+    current_state = EevState::IDLE;
     state_start_time = millis();
     current_eev_position = config.idle_eev_position;
     
@@ -961,7 +977,15 @@ void EEVController::resetToIdle() {
     // pid_condenser.integral = 0.0f;
 }
 
-void EEVController::forceState(SystemState new_state) {
+void EEVController::forceState(EevState new_state) {
+#if FF_S4_EEV_SERVICE
+    // Guard (S4): не прерывать defrost принудительными переходами.
+    // При выходе из DEFROST — дождаться update() по defrost_mode.
+    if (current_state == EevState::DEFROST && new_state != EevState::DEFROST) {
+        Serial.println("forceState blocked: EEV in DEFROST");
+        return;
+    }
+#endif
     current_state = new_state;
     state_start_time = millis();
 }
@@ -1024,15 +1048,15 @@ float EEVController::calculateTemperatureCorrection(const SensorData& sensors) {
 bool EEVController::isCompressorAllowedToChange(const SensorData& sensors) const {
     // В IDLE и SAFETY_HOLD изменения компрессора не разрешены
     if (
-        // current_state == SystemState::IDLE || 
-        current_state == SystemState::SAFETY_HOLD ||
-        current_state == SystemState::ADAPTING ||
-        current_state == SystemState::STABILIZING ||
-        current_state == SystemState::FAULT) {
+        // current_state == EevState::IDLE || 
+        current_state == EevState::SAFETY_HOLD ||
+        current_state == EevState::ADAPTING ||
+        current_state == EevState::STABILIZING ||
+        current_state == EevState::FAULT) {
         return false;
     }
     // @todo включить после тестов
-    // if (current_state == SystemState::RUNNING ) {
+    // if (current_state == EevState::RUNNING ) {
     //     // Проверка времени с последней коррекции EEV
     //     if (millis() - last_correction_time < config.compressor_delay * 1000) {
     //         return false;
