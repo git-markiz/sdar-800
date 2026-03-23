@@ -1,4 +1,6 @@
 #include "runtime_scheduler.h"
+#include "io/uart_mega_adapter.h"
+#include "domain/heat_pump_regulator.h"
 
 // External references to legacy functions and variables
 extern void sendRelaySet();
@@ -6,11 +8,11 @@ extern void sendDigitalOut();
 extern void sendAnalogOUT();
 extern void sendComp1(int hz);
 extern void workERV();
-extern void handleUart2();
 extern void initWiFi();
 extern void Send_data_to_server();
 extern void StopBLE();
 extern void sendERV(int steps);
+extern void legacy_ble_notify_tick_166ms();
 
 // External global variables
 extern int co;
@@ -18,7 +20,8 @@ extern int HZ1, currentHz1, F1_min;
 extern bool SET_ON, FlagZashita_OK, Permit_Ottaika, Flag_OttaikaON;
 extern bool wifi;
 extern bool TENs, dogrevT6, wifi_permit, BLE_permit, BLE_connect, deviceConnected;
-extern bool modeHP, modeHP_ONstart, startREG, sR7, sR2, sR1, sR6, sR5, sR8;
+extern int modeHP, modeHP_ONstart;
+extern bool startREG, sR7, sR2, sR1, sR6, sR5, sR8;
 extern int TypeHP, T0_min_to_Dogrev, AnalogUstav4, BLE_count, wifi_count, Timer_to_server;
 extern float st0, st6;
 extern int currentERV;
@@ -95,7 +98,7 @@ void RuntimeScheduler::taskMainSecondary() {
         }
         sendComp1(HZ1);
     } else if (co == 5) {
-        // Main regulator logic moved to taskMainAlgorithm for proper timing
+        HeatPumpRegulator::tick();
     } else if (co == 6) {
         workERV();
     } else if (co == 7) {
@@ -111,7 +114,9 @@ void RuntimeScheduler::taskMainSecondary() {
             BLE_permit = 0;
         }
     }
-    
+
+    legacy_ble_notify_tick_166ms();
+
     co++;
     if (co >= 8) {
         co = 1;
@@ -121,28 +126,18 @@ void RuntimeScheduler::taskMainSecondary() {
 void RuntimeScheduler::taskSafetyCheck() {
     // Original previousMillis1 logic (1000ms cycle)
     if (millis() > 10000) {  // Original condition
-        handleUart2();
+        // Wave 2 Phase C: Mega receive must be wired through UartMegaAdapter.
+        g_uart_adapter.processIncomingMegaLegacy();
         // Safety check logic would be called here
         // (moved to separate safety manager in Sprint 3)
     }
 }
 
 void RuntimeScheduler::taskTENControl() {
-    // Original previousMillis2 logic (5000ms cycle)
-    if (TENs && TypeHP == 3 && modeHP == 1 && st0 < T0_min_to_Dogrev && sR6) {
-        sR2 = 1;
-        sR1 = 1;
-    } else {
-        sR2 = 0;
-        sR1 = 0;
-    }
-    
-    if (dogrevT6 && modeHP == 1) {
-        // regulator_T6 logic would be here
-        // AnalogUstav4 = regulator_T6.getResult();
-    } else {
-        AnalogUstav4 = 0;
-    }
+    // Wave 2 Phase C: TEN single source of truth.
+    // TEN updates (sR1/sR2 and AnalogUstav4) are applied only in recup_124.ino
+    // via the lastTENMs (5000ms) guard. This task intentionally does nothing
+    // to avoid a second 5s periodic writer (periodic mix) in safety/defrost/TEN paths.
 }
 
 void RuntimeScheduler::taskModeReversalCheck() {

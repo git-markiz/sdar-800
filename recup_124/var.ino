@@ -1,4 +1,5 @@
 #include "src/domain/defrost_legacy_shim.h"
+#include "src/io/uart_mega_adapter.h"
 
 void initSD() {
   bool sd = 1;
@@ -25,97 +26,27 @@ void initSD() {
 
 
 void sendRelaySet() {
-  // if (!is_comp2) {
-  //   sR9 = 0;
-  // }
-
-  // #mqtt подменяем sR3 если ручной режим
-  bool damper_state = manual_damper_control ? manual_damper_state : sR3;
-
-  String S;
-
-  S = "RelaySet;";
-  S = S + String(sR1) + ";";
-  S = S + String(sR2) + ";";
-  S = S + String(damper_state) + ";";
-  S = S + String(sR4) + ";";
-  S = S + String(sR5) + ";";
-  S = S + String(sR6) + ";";
-  S = S + String(sR7) + ";";
-  S = S + String(sR8) + ";";
-  S = S + String(sR9) + ";";
-  S = S + String(sR10) + ";";
-  S = S + String(sR11) + ";";
-  S = S + String(sR12) + ";";
-  S = S + String(sR13) + ";";
-  S = S + String(sR14) + ";";
-  Serial2.println(S);
-  //Serial.println(S);
-  RelaySet_s = S;
+  g_uart_adapter.sendRelaySetLegacy();
 }
-
 
 void sendDigitalOut() {
-  String S;
-  S = "digitalOut;";
-
-  S = S + String(dig6) + ";";
-  S = S + String(dig7) + ";";
-  S = S + String(dig8) + ";";
-//  S = S + String(dig9) + ";";
-
-  Serial2.println(S);
-  //Serial.println(S);
+  g_uart_adapter.sendDigitalOutLegacy();
 }
+
 void sendERV(int step) {
-  String S;
-  S = "erv;";
-  S = S + String(step) + ";";
-  Serial2.println(S);
-  Serial.println("SendERV");
-  erv_s = String(step) + ":" + String(currentERV) ;    //  @@@@@@@@@@@@@@@@@@@@@@@@@@@
+  g_uart_adapter.sendERVLegacy(step);
 }
+
 void sendAnalogOUT() {
-  String S;
-  uint8_t s1, s2, s3, s4;
-  // if (SET_ON) {
-  //   workAO1();
-  //   workAO2();
-  // } 
-  
-  if (sR5 == 0 ) {s1 = 0;}
-  else {s1 = 255 * fan_v / 100;}
-
-  if (sR6 == 0 ) {s2 = 0;} 
-  else {s2 = 255 * fan_pr / 100;} 
-
-  s3 = 0;//255 * AnalogUstav3 / 100;  
-  s4 = 255 * AnalogUstav4 / 100; //  ЦО
-
-  S = "analogOUT;";
-  S = S + String(s1) + ";";
-  S = S + String(s2) + ";";
-  S = S + String(s3) + ";";
-  S = S + String(s4) + ";";
-  Serial2.println(S);
-  //Serial.println(S);
+  g_uart_adapter.sendAnalogOUTLegacy();
 }
+
 void sendComp1(int HZ1) {
-  if (!is_comp1) {
-    HZ1 = 0;
-  }
-  String S;
-  S = "COMP1;";
-  S = S + String(HZ1) + ";";
-  S = S + String(com_speed) + ";";
-  Serial2.println(S);
-  comp1_s = S;
+  g_uart_adapter.sendComp1Legacy(HZ1);
 }
+
 void sendComp2(int HZ2) {
-  String S;
-  S = "COMP2;";
-  S = S + String(HZ2) + ";";
-  Serial2.println(S);
+  g_uart_adapter.sendComp2Legacy(HZ2);
 }
 
 
@@ -139,8 +70,13 @@ float calcTemp(float P) {  //Расчет температуры перегре�
 
 //-------------------------------------------------------------------------------------
 
-void handleUart2() {
+static void handleUart2Legacy() {
+  // Legacy entrypoint kept only for compatibility with non-adapter build modes.
+  // Phase C wiring: all Mega receive must run through UartMegaAdapter.
+  g_uart_adapter.processIncomingMegaLegacy();
+  return;
 
+#if 0
   while (Serial2.available()) {
     char inChar = (char)Serial2.read();
     
@@ -301,9 +237,16 @@ void handleUart2() {
 
     }
 
+#endif
 }
 
-// End of handleUart2() ----------------------------------------------------
+// End of handleUart2Legacy() ----------------------------------------------------
+
+// Wave 2 Phase C: the Mega receive path must be wired through UartMegaAdapter.
+// Keep legacy entrypoint for places that still call handleUart2().
+void handleUart2() {
+  g_uart_adapter.processIncomingMegaLegacy();
+}
 
 void Print_test() {
 

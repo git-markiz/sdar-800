@@ -159,9 +159,7 @@ float  fPL, fPH ;
 String compWork1, compWork2, tenDog1, tenDog2, tenPod, pumpOUT, pumpIN, pumpHelio, fan, mode3x, fan1, fan2, airValve1, airValve2, airValve3, airValve4, direction;
 int  OverheatData;
 
-// Sprint 6: Legacy timing variables cleanup
-// Most previousMillis* variables moved to RuntimeScheduler internal state
-unsigned long previousMillis = 0;    // Keep for main regulator timing (critical path)
+// Sprint 6 / Wave 2: previousMillis (166 ms main regulator) removed — see RuntimeScheduler::taskMainSecondary
 unsigned long previousMillis3 = 0;   // Keep for async compressor timeout (system state)
 unsigned long previousMillis4 = 0;   // Keep for compressor shutdown timing (system state)
 unsigned long previousMillis11 = 0;  // Keep for GVS heater (if used)
@@ -220,6 +218,9 @@ bool BLE_connect = 0;
 #include "src/application_core.h"
 #include "src/runtime_scheduler.h"
 
+#include "src/io/config_bootstrap.h"
+#include "src/io/ble_provisioning.h"
+
 #include "eev_controller.h"
 EEVController eev_controller;
 
@@ -229,6 +230,7 @@ DefrostController defrost_controller;
 #include "src/domain/defrost_legacy_shim.h"
 #include "src/domain/eev_legacy_shim.h"
 #include "src/domain/compressor_legacy_shim.h"
+#include "src/domain/heat_pump_regulator.h"
 
 ControlOutput eev_control;
 // Данные с датчиков
@@ -330,7 +332,15 @@ void deleteFile(fs::FS &fs, const char * path){
 
 //==End of BLE==================================================
 
+// Wave 2 Phase B: main regulator for co==5 and BLE notify — single 166 ms source (taskMainSecondary).
+void legacy_co5_main_regulator_tick() {
+  // Kept for backward compatibility: logic moved to HeatPumpRegulator.
+  HeatPumpRegulator::tick();
+}
 
+void legacy_ble_notify_tick_166ms() {
+  BleProvisioning::notifyTick();
+}
 
 void setup() {
   Serial.begin(115200);
@@ -361,32 +371,8 @@ void setup() {
   listDir(SD, "/", 0);
   //deleteFile(SD, "/update.bin");
 
-  StartingBLE();
-  BLE_permit = 1;
-
-  local_config ();
-
-  if (readFile(SD, "/stID.txt")) {
-  ParseSet(file_to_char);
-  }
-  if (readFile(SD, "/wifi.txt")) {
-  ParseSet(file_to_char);
-  }
-  if (readFile(SD, "/custom.txt")) {
-  ParseSet(file_to_char);
-  }
-   if (readFile(SD, "/eng_soft.txt")) {
-  ParseSet(file_to_char);
-  }
-   if (readFile(SD, "/eng_hard.txt")) {
-  ParseSet(file_to_char);
-  }
-  if (readFile(SD, "/heat_table.txt")) {
-  ParseSet(file_to_char);
-  }
-  if (readFile(SD, "/cool_table.txt")) {
-  ParseSet(file_to_char);
-  }
+  BleProvisioning::start();
+  ConfigBootstrap::loadFromSD(SD);
   // Загружаем настройки из SD карты (после SD.begin())
   // loadMQTTConfig();
 
@@ -474,86 +460,7 @@ void loop() {
   // Sprint 6: Runtime scheduler handles all timing-based tasks
   g_runtime_scheduler.tick(now_ms);
 
-  // Legacy main regulator logic (moved from co == 5 case for proper timing)
-  if (now_ms - previousMillis >= 166) {  // Keep this for main regulator only
-    previousMillis = now_ms;
-    
-    if (co == 5) {  // Основной регуляTор
-
-
-      if (is_comp1 && !Flag_OttaikaON) {  // Синхронный компрессор инверTорный
-        
-        // ПРОВЕРКа СОСТОЯНИЯ EEV КОНТРОЛЛЕРА:
-        if (startREG && EEV_IS_COMPRESSOR_ALLOWED(sensors)) {
-
-          counter_Comp1 += 1;
-
-          regulator.input = st6;
-         
-          HZ1 = regulator.getResult();
-          if (HZ1 > 100) {
-            HZ1 = 100;
-          }
-         
-          if (modeHP == 2 && st6 < T_goal && currentHz1 == 0) { 
-            HZ1 = 0;
-          }  // 
-
-          if (modeHP == 1 && st6 > T_goal && currentHz1 == 0) { 
-            HZ1 = 0;
-          }  //       
-
-          if (modeHP == 1 && st5 - T_goal > 3 && currentHz1 <= F1_min +1) {  //  Останов, если Т5 больше, а частота минимальная
-
-                HZ1 = 0;
-
-          }
-
-          if (modeHP == 2 && T_goal - st5 > 3 && currentHz1 <= F1_min +1) {
-
-                HZ1 = 0;
-
-          }              
-
-          if (counter_Comp1 > 120 && is_comp2 && !flagZashita3) {  // + Комп 2 асинхронный
-
-              if (Permit_comp2 && FlagZashita_3_OK && (((st6 - T_goal) > 2 && modeHP == 2) ||  ((T_goal - st6) > 2 && modeHP == 1) )) {
-                sR7 = 1;
-              }
-
-          }
-          if ( ((st6 - T_goal) > 2 && modeHP == 1) ||  ((T_goal - st6) > 2 && modeHP == 2) )  {  //  Комп 2 асинхронный
-              sR7 = 0;
-          }
-
-        }  
-      }
-
-      if (is_comp2 && !is_comp1 &&  !Flag_OttaikaON && !flagZashita3) {  // только Асинхронный компрессор 
-
-          if ( ((st6 - T_goal) >= 0 && modeHP == 1) ||  ((T_goal - st6) >= 0 && modeHP == 2) )  {  //  Комп 2 асинхронный
-              sR7 = 0;
-          } else if (Permit_comp2 && FlagZashita_3_OK &&  (((st6 - T_goal) < 0 && modeHP == 1) ||  ((T_goal - st6) < 0 && modeHP == 2)) ) {
-            sR7 = 1;
-            }
-
-
-      }
-
-    }
-    // Note: co == 1,2,3,4,6,7 cases moved to RuntimeScheduler
-    // Only co == 5 (main regulator) remains in loop for critical timing
-
-      if (BLE_permit) {
-
-        BLE_Data = String(ssid) + " " + String(password);
-        BLE_Data.toCharArray(BleString, sizeof(BleString));
-        String stringBLE(BleString);
-        pTxCharacteristic->setValue(stringBLE);
-        pTxCharacteristic->notify();
-      }
-
-  }
+  // Wave 2 B1: co==5 main regulator + BLE 166 ms → legacy_co5_main_regulator_tick / legacy_ble_notify_tick_166ms in taskMainSecondary
 
   // === ДОБАВЛЯЕМ ИНТЕГРАЦИЮ HA === 
   // ==================== MQTT ОБРАБОТКА ====================

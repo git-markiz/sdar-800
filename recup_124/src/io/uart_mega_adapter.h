@@ -105,6 +105,18 @@ public:
   // Error handling
   const String& getLastError() const { return last_error_; }
 
+  // ---------------------------------------------------------------------------
+  // Wave 2 Phase C — legacy Mega transport (byte parity with former var.ino)
+  // All framing goes through here; domain code calls var.ino wrappers only.
+  // ---------------------------------------------------------------------------
+  void sendRelaySetLegacy();
+  void sendDigitalOutLegacy();
+  void sendERVLegacy(int step);
+  void sendAnalogOUTLegacy();
+  void sendComp1Legacy(int hz);
+  void sendComp2Legacy(int hz);
+  void processIncomingMegaLegacy();
+
 private:
   // Parse specific packet types
   bool parseTempData(GParser& parser);

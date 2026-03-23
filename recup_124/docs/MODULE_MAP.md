@@ -1,6 +1,6 @@
 # MODULE_MAP — Карта модулей recup_124
 
-**Версия:** Post-refactor S1–S6  
+**Версия:** Post-refactor S1–S6 + Wave 2 (B1)  
 **Дата:** 2026-03-22
 
 ---
@@ -169,8 +169,9 @@ loop()
       → processSafetyChecks()   → no-op (legacy)
       → processModeManagement() → no-op (legacy)
   → g_runtime_scheduler.tick(now_ms)
-      → taskMainSecondary, taskSafetyCheck, taskDefrostFSM, taskTENControl, ...
-  → if (now_ms - previousMillis >= 166) { co==5: main regulator }
+      → taskMainSecondary (166 ms): co 1–7, co==5 → legacy_co5_main_regulator_tick(); конец → legacy_ble_notify_tick_166ms()
+      → taskSafetyCheck, taskDefrostFSM, taskTENControl, ...
+  → (Wave2-B1) второй guard 166 ms в loop удалён — см. docs/WAVE2_INTERFACE_CONTRACT.md
 ```
 
 **UART/MQTT:** Вызываются из loop/communication.ino через `g_app.processUartData()`, `g_app.processMqttData()` — внутри `handleUart2Legacy` / `mqttCallbackLegacy`.
@@ -193,7 +194,8 @@ loop()
 
 | Зона | Ответственный модуль | Контракт |
 |------|----------------------|----------|
-| Тайминг loop | recup_124.ino + RuntimeScheduler | S6_SCHEDULER_PERIOD_TABLE |
+| Тайминг 166 ms / co | RuntimeScheduler::taskMainSecondary | WAVE2_INTERFACE_CONTRACT G4 |
+| Тайминг прочий в loop | recup_124.ino + RuntimeScheduler | S6_SCHEDULER_PERIOD_TABLE |
 | Состояние защит | SafetyManager / legacy (var.ino) | safety_mode_contracts |
 | Режимы HVAC | ModeManager / legacy | safety_mode_contracts |
 | Defrost FSM | DefrostController + DefrostService/shim | DefrostInput/Output |
@@ -214,3 +216,6 @@ loop()
 - S4 Brief: `docs/SPRINT_4_BRIEF.md`
 - Runbook: `.cursor/plans/agent_orchestration_runbook.md`
 - Status: `agent_orchestration_status.md`
+- Wave 2 contract: `docs/WAVE2_INTERFACE_CONTRACT.md`
+- Wave 2 plan: `.cursor/plans/subsystem_class_refactor_wave2.plan.md`
+- Wave 2 team + verifiers: `docs/WAVE2_TEAM_AND_VERIFIERS.md`

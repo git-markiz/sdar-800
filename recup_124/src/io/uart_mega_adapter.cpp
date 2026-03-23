@@ -18,7 +18,8 @@ extern bool flagBreak, flagBreak_a;
 extern String errorCode;
 extern bool isT0, isT1, isT2, isT3, isT4, isT5, isT6, isT7, isT8, isT9, isT10, isT11;
 extern bool is_PLo;
-extern float fPL, OverheatData;
+extern float fPL;
+extern int OverheatData;
 
 // Legacy functions
 extern void RaportFill(String msg);
@@ -431,7 +432,9 @@ bool UartMegaAdapter::sendAnalogOut(uint8_t ao1, uint8_t ao2, uint8_t ao3, uint8
 }
 
 bool UartMegaAdapter::sendCompressorSpeed(int hz) {
-  String cmd = "COMP1;" + String(hz) + ";";
+  // Legacy COMP1 frame uses three fields: hz; com_speed;
+  extern int com_speed;
+  String cmd = "COMP1;" + String(hz) + ";" + String(com_speed) + ";";
   return sendUartCommand(cmd);
 }
 
@@ -451,4 +454,265 @@ bool UartMegaAdapter::sendUartCommand(const String& command) {
   return false;
 }
 
-// Legacy fallback is centralized in io_integration_hooks.cpp.
+// =============================================================================
+// Wave 2 Phase C — legacy Mega transport (moved from var.ino, same I/O parity)
+// =============================================================================
+
+#ifndef MEGA_RESET_PIN_LEGACY
+#define MEGA_RESET_PIN_LEGACY 21
+#endif
+
+extern bool manual_damper_control, manual_damper_state;
+extern bool sR1, sR2, sR3, sR4, sR5, sR6, sR7, sR8, sR9, sR10, sR11, sR12, sR13, sR14;
+extern String RelaySet_s, comp1_s, erv_s;
+extern int dig6, dig7, dig8;
+extern int fan_pr, fan_v;
+extern int AnalogUstav4;
+extern bool is_comp1;
+extern int com_speed;
+extern int currentERV;
+
+void UartMegaAdapter::sendRelaySetLegacy() {
+  bool damper_state = manual_damper_control ? manual_damper_state : sR3;
+  String S = "RelaySet;";
+  S = S + String(sR1) + ";";
+  S = S + String(sR2) + ";";
+  S = S + String(damper_state) + ";";
+  S = S + String(sR4) + ";";
+  S = S + String(sR5) + ";";
+  S = S + String(sR6) + ";";
+  S = S + String(sR7) + ";";
+  S = S + String(sR8) + ";";
+  S = S + String(sR9) + ";";
+  S = S + String(sR10) + ";";
+  S = S + String(sR11) + ";";
+  S = S + String(sR12) + ";";
+  S = S + String(sR13) + ";";
+  S = S + String(sR14) + ";";
+  Serial2.println(S);
+  RelaySet_s = S;
+}
+
+void UartMegaAdapter::sendDigitalOutLegacy() {
+  String S = "digitalOut;";
+  S = S + String(dig6) + ";";
+  S = S + String(dig7) + ";";
+  S = S + String(dig8) + ";";
+  Serial2.println(S);
+}
+
+void UartMegaAdapter::sendERVLegacy(int step) {
+  String S = "erv;";
+  S = S + String(step) + ";";
+  Serial2.println(S);
+  Serial.println("SendERV");
+  erv_s = String(step) + ":" + String(currentERV);
+}
+
+void UartMegaAdapter::sendAnalogOUTLegacy() {
+  uint8_t s1, s2, s3, s4;
+  if (sR5 == 0) {
+    s1 = 0;
+  } else {
+    s1 = 255 * fan_v / 100;
+  }
+  if (sR6 == 0) {
+    s2 = 0;
+  } else {
+    s2 = 255 * fan_pr / 100;
+  }
+  s3 = 0;
+  s4 = 255 * AnalogUstav4 / 100;
+  String S = "analogOUT;";
+  S = S + String(s1) + ";";
+  S = S + String(s2) + ";";
+  S = S + String(s3) + ";";
+  S = S + String(s4) + ";";
+  Serial2.println(S);
+}
+
+void UartMegaAdapter::sendComp1Legacy(int hz) {
+  int hz_out = hz;
+  if (!is_comp1) {
+    hz_out = 0;
+  }
+  String S = "COMP1;";
+  S = S + String(hz_out) + ";";
+  S = S + String(com_speed) + ";";
+  Serial2.println(S);
+  comp1_s = S;
+}
+
+void UartMegaAdapter::sendComp2Legacy(int hz) {
+  String S = "COMP2;";
+  S = S + String(hz) + ";";
+  Serial2.println(S);
+}
+
+void UartMegaAdapter::processIncomingMegaLegacy() {
+  // Hardening (Gate F): legacy implementation used `delay(1000)` which blocks runtime paths.
+  // Replace it with a non-blocking restart state machine to keep scheduler tick watchdog-friendly.
+  static bool mega_reset_in_progress = false;
+  static uint32_t mega_reset_start_ms = 0;
+
+  if (mega_reset_in_progress) {
+    if (millis() - mega_reset_start_ms >= 1000) {
+      digitalWrite(MEGA_RESET_PIN_LEGACY, HIGH);
+      RaportFill("Mega ReStart");
+      Serial.println("Mega ReStart");
+      mega_reset_in_progress = false;
+    }
+    return;
+  }
+
+  while (Serial2.available()) {
+    char inChar = (char)Serial2.read();
+    if (inputUART2.length() < 500) {
+      inputUART2 += inChar;
+    }
+    if (inChar == '\n') {
+      stringComplete = true;
+    }
+  }
+
+  if (stringComplete) {
+    stringComplete = false;
+    inputUART2.replace("\n", "");
+    if (inputUART2.length() == 0) {
+      inputUART2 = "";
+      return;
+    }
+    int str_len = inputUART2.length() + 1;
+      char char_array[str_len];
+      inputUART2.toCharArray(char_array, str_len);
+      GParser data(char_array, ';');
+      data.split();
+
+      if (data.equals(0, "AnalogData")) {
+        flagArduino1 = 1;
+        AI1 = data.getInt(1);
+        AI2 = data.getInt(2);
+        AI3 = data.getInt(3);
+        AI4 = data.getInt(4);
+        if (data.getInt(5) == 1) {
+          RaportFill("Mega Start ");
+        }
+        Mega_heap = data.getInt(6);
+        if (is_PLo) {
+          fPL = float(map(AI1, 190, 545, 0, 1400)) * 0.01;
+          float T = calcTemp(fPL);
+          OverheatData = st4 - T;
+        } else if (isT2 && isT3) {
+          OverheatData = st3 - st2;
+          fPL = 0;
+        } else {
+          OverheatData = 5.0;
+          fPL = 0;
+        }
+      } else if (data.equals(0, "TempData")) {
+        flagArduino2 = 1;
+        st0 = data.getFloat(1);
+        st1 = data.getFloat(2);
+        st2 = data.getFloat(3);
+        st3 = data.getFloat(4);
+        st4 = data.getFloat(5);
+        st5 = data.getFloat(6);
+        st6 = data.getFloat(7);
+        st7 = data.getFloat(8);
+        st8 = data.getFloat(9);
+        st9 = data.getFloat(10);
+        st10 = data.getFloat(11);
+        st11 = data.getFloat(12);
+        flagBreak_a = 0;
+        flagBreak = 0;
+        errorCode = "";
+        if (st0 == 202 && isT0) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T0 ";
+        }
+        if (st1 == 202 && isT1) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T1 ";
+        }
+        if (st2 == 202 && isT2) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T2 ";
+        }
+        if (st3 == 202 && isT3) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T3 ";
+        }
+        if (st4 == 202 && isT4) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T4 ";
+        }
+        if (st5 == 202 && isT5) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T5 ";
+        }
+        if (st6 == 202 && isT6) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T6 ";
+        }
+        if (st7 == 202 && isT7) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T7 ";
+        }
+        if (st8 == 202 && isT8) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T8 ";
+        }
+        if (st9 == 202 && isT9) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T9 ";
+        }
+        if (st10 == 202 && isT10) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T10 ";
+        }
+        if (st11 == 202 && isT11) {
+          flagBreak = 1;
+          errorCode += "Обрыв датчика T11 ";
+        }
+        Serial.println(errorCode);
+        RaportFill(errorCode);
+      } else if (data.equals(0, "DigitalData")) {
+        flagArduino3 = 1;
+        dig10 = data.getInt(1);
+        dig11 = data.getInt(2);
+        dig12 = data.getInt(3);
+        dig13 = data.getInt(4);
+        dig9 = data.getInt(5);
+        dig14 = data.getInt(6);
+      } else if (data.equals(0, "CompressorsData")) {
+        flagArduino4 = 1;
+        currentHz1 = data.getInt(1);
+        cdrT = data.getInt(3);
+        cdrI = data.getFloat(4);
+        cdrTm = data.getInt(5);
+        setHz = data.getInt(6);
+      }
+
+      if (flagArduino1 && flagArduino2 && flagArduino3 && flagArduino4) {
+        flagArd = 1;
+        count_Mega = 0;
+        flagArduino1 = 0;
+        flagArduino2 = 0;
+        flagArduino3 = 0;
+        flagArduino4 = 0;
+      } else {
+        flagArd = 0;
+      }
+    data.restore();
+    inputUART2 = "";
+  }
+
+  count_Mega++;
+  if (count_Mega > 150) {
+    count_Mega = 0;
+    digitalWrite(MEGA_RESET_PIN_LEGACY, LOW);
+    mega_reset_in_progress = true;
+    mega_reset_start_ms = millis();
+    return; // Complete restart asynchronously in subsequent calls.
+  }
+}
