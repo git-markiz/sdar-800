@@ -5,7 +5,8 @@
 #include <SD.h>
 
 struct MQTTConfig {
-    char server[64] = "homeassistant.local";
+    // char server[64] = "homeassistant.local";
+    char server[64] = "192.168.1.65";
     int port = 1883;
     char user[32] = "mqtt_sdar-800";
     char password[32] = "gz9-fYT";

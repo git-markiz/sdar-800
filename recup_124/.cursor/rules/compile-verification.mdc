@@ -1,0 +1,42 @@
+---
+description: Инструкции по верификации компиляции для агентов
+globs: ["**/*.cpp", "**/*.h", "**/*.ino"]
+alwaysApply: false
+---
+
+# Верификация компиляции (compile-sanity)
+
+При верификации спринтов, правках compile/link или перед Gate Decision агенты **должны** выполнять compile-sanity проверку.
+
+## Команда для проверки
+
+**Предпочтительно — compile.ps1** (обновляет PATH из реестра, работает в сессиях агентов с пустым PATH):
+```powershell
+cd recup_124
+.\compile.ps1
+```
+
+**Или напрямую через Arduino CLI** (нужен уже обновлённый PATH):
+```powershell
+arduino-cli compile -b esp32:esp32:esp32 "C:\Users\bigpu\Yandex.Disk\дом\вент\git\sdar-800\recup_124"
+```
+
+## Требования
+
+- **Arduino CLI** должен быть установлен и в PATH
+- ESP32 core: `arduino-cli core install esp32:esp32` (после `arduino-cli core update-index`)
+
+Если arduino-cli отсутствует, compile-sanity недоступна — агент фиксирует это в отчете и помечает Gate C/D как "N/A (compile not verified)".
+
+## Кто запускает
+
+- `sprint-remediation-proxy` — после внесения фиксов (шаг 4)
+- `sprint-verification-proxy` — при сборе Gate-отчета
+- `verifier-*` — при необходимости проверить, что изменения не ломают сборку
+
+## Интеграция с mcp_task
+
+Агенты могут вызывать сборку через subagent `shell`:
+```json
+{"task": "cd recup_124 && .\\compile.ps1", "subagent_type": "shell"}
+```
