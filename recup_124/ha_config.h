@@ -18,6 +18,8 @@ extern bool presence_detected;
 extern float eco_air_flow;
 extern bool manual_damper_control;
 extern bool manual_damper_state;
+/** Разрешение компрессора по MQTT (топик set/compressor); не путать с фактическими оборотами. */
+extern bool compressorMqttPermit;
 
 // Прототипы функций
 void initMQTT();

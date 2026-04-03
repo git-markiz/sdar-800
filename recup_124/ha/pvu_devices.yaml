@@ -152,6 +152,16 @@ mqtt:
       device:
         identifiers: ["sundue_sdar800"]
 
+    - name: "Компрессор ТН (разрешение)"
+      unique_id: "sundue_compressor_enable_20"
+      state_topic: "sundue/sdar-800/compressor/enabled"
+      command_topic: "sundue/sdar-800/set/compressor"
+      payload_on: "ON"
+      payload_off: "OFF"
+      icon: "mdi:engine"
+      device:
+        identifiers: ["sundue_sdar800"]
+
     - name: "Оттайка вручную (START/STOP)"
       unique_id: "sundue_defrost_manual_20"
       # Команда отдельно, состояние отдельно:

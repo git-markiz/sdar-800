@@ -43,6 +43,7 @@ void reconnectMQTT() {
     if (first_connect) {
       String base = String(mqttConfig.base_topic);
       mqttClient.subscribe((base + "set/power").c_str());
+      mqttClient.subscribe((base + "set/compressor").c_str());
       mqttClient.subscribe((base + "set/mode").c_str());
       mqttClient.subscribe((base + "set/temperature").c_str());
       mqttClient.subscribe((base + "set/custom_supply_speed").c_str());
@@ -86,6 +87,17 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     SET_ON = (message == "ON");
     if (SET_ON) Permit_toStart = true;
     
+  } else if (topicStr.endsWith("set/compressor")) {
+    // ON/OFF как set/power: разрешение контура компрессора; вентиляция по SET_ON отдельно.
+    if (message == "ON") {
+      compressorMqttPermit = true;
+    } else if (message == "OFF") {
+      compressorMqttPermit = false;
+      if (defrost_controller.getCurrentState() != DefrostState::HEATING) {
+        Ottaika_STOP();
+      }
+    }
+
   } else if (topicStr.endsWith("set/mode")) {
     if (message == "heat") modeHP = 1;
     else if (message == "cool") modeHP = 2;
@@ -105,7 +117,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
         // Ignore if defrost FSM is not in idle HEATING state yet.
         if (defrost_controller.getCurrentState() == DefrostState::HEATING) {
           // Ensure "starts immediately": require the same gating conditions used by the periodic update block.
-          if (SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK) {
+          if (compressorMqttPermit && SET_ON && Permit_Ottaika && TypeHP == 3 && FlagZashita_OK) {
             Ottaika_START();
           }
         }
@@ -180,6 +192,7 @@ void sendMQTTData() {
   mqttClient.publish((base + "temperature/current").c_str(), String(st6).c_str());
   mqttClient.publish((base + "temperature/target").c_str(), String(T_goal).c_str());
   mqttClient.publish((base + "compressor/speed").c_str(), String(currentHz1).c_str());
+  mqttClient.publish((base + "compressor/enabled").c_str(), compressorMqttPermit ? "ON" : "OFF");
   mqttClient.publish((base + "power").c_str(), SET_ON ? "ON" : "OFF");
   mqttClient.publish((base + "mode").c_str(), modeHP == 1 ? "heat" : "cool");
   

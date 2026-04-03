@@ -12,6 +12,8 @@ String Start_greeting = "Starting Sundue " + version;
 
 //===============================  Params  Customer
 bool SET_ON = 0;
+// Разрешение работы компрессора ТН по MQTT (set/compressor); вентиляция/SET_ON не зависят.
+bool compressorMqttPermit = true;
 int T_goal = 30;
 int modeHP;
 //===============================  Params EngSoft
@@ -230,6 +232,9 @@ EEVController eev_controller;
 // Контроллер оттайки на конечном автомате
 #include "DefrostController.h"
 DefrostController defrost_controller;
+
+// Объявление из var.ino (порядок склейки .ino в скетче).
+void Ottaika_STOP();
 
 ControlOutput eev_control;
 // Данные с датчиков
@@ -476,6 +481,9 @@ void loop() {
 
     } else if (co == 4) {  // Компрессор
 
+      if (!compressorMqttPermit) {
+        HZ1 = 0;
+      }
       if (HZ1 == 0 && currentHz1 <=  F1_min) {   // при откате ниже F1_min выключаем
         HZ1 = -1;
       }
@@ -541,6 +549,11 @@ void loop() {
             }
 
 
+      }
+
+      if (!compressorMqttPermit) {
+        HZ1 = 0;
+        sR7 = 0;
       }
 
     } else if (co == 6 ) {  // ЭРВ  раз в 1 сек.
@@ -939,15 +952,22 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
 
     static DefrostState prevDefrostState = DefrostState::HEATING;
 
+    // Запрет компрессора по MQTT: прервать активную оттайку.
+    if (!compressorMqttPermit && defrost_controller.getCurrentState() != DefrostState::HEATING) {
+      Serial.println("MQTT: компрессор запрещён — останов оттайки");
+      RaportFill("Оттайка остановлена: компрессор OFF по MQTT");
+      Ottaika_STOP();
+    }
+
     // 1. Условия запуска оттайки (по разнице T3–T2 и по суммарному обмерзанию)
-    if (millis() - T3_T2_delay_Millis > 360000) {   // Запрет пока не войдёт в режим (6 мин)
+    if (compressorMqttPermit && millis() - T3_T2_delay_Millis > 360000) {   // Запрет пока не войдёт в режим (6 мин)
       if (isT2 && isT3 && (st3 - st2) <= T3_T2_min && defrost_controller.getCurrentState() == DefrostState::HEATING && Permit_Ottaika_StartOnDeT) {
         Serial.println("Запрос оттайки по разнице температур (FSM)");
         RaportFill("Запрос оттайки по разнице температур (FSM)");
         defrost_controller.start();
       }
     }
-    if (isT4 && checkDefrostNeeded(st4) && defrost_controller.getCurrentState() == DefrostState::HEATING && Permit_Ottaika_StartOnTimer) {
+    if (compressorMqttPermit && isT4 && checkDefrostNeeded(st4) && defrost_controller.getCurrentState() == DefrostState::HEATING && Permit_Ottaika_StartOnTimer) {
       Serial.println("Запрос оттайки по суммарному обмерзанию (FSM)");
       RaportFill("Запрос оттайки по суммарному обмерзанию (FSM)");
       defrost_controller.start();
@@ -987,6 +1007,9 @@ if (millis() - previousMillis7 >= 5000){     // - Check Revers
       } else {
         HZ1 = F1_min + (dout.compressorSpeed - 30) * (F1_max - F1_min) / 50;
       }
+    }
+    if (!compressorMqttPermit) {
+      HZ1 = 0;
     }
     sR4 = dout.fourWayValve ? 1 : 0;
     sR5 = dout.indoorFan ? 1 : 0;

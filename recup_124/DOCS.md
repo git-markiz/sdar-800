@@ -242,6 +242,7 @@ IDLE → STARTUP (по таблице 0–120 s) → STABILIZING (до стаб�
 | `.../power` | ON/OFF | 10 s | SET_ON |
 | `.../mode` | heat/cool | 10 s | modeHP |
 | `.../compressor/speed` | int | 10 s | currentHz1 |
+| `.../compressor/enabled` | ON/OFF | 10 s | разрешение компрессора по MQTT (`compressorMqttPermit`), не факт оборотов |
 | `.../temperatures/outdoor` | float | 10 s | st0 |
 | `.../temperatures/supply` | float | 10 s | st6 |
 | `.../fans/supply/speed`, `.../fans/exhaust/speed` | int | 10 s | fan_pr, fan_v |
@@ -262,10 +263,11 @@ IDLE → STARTUP (по таблице 0–120 s) → STABILIZING (до стаб�
 | Топик | Данные | Эффект |
 |-------|--------|--------|
 | `.../set/power` | ON/OFF | SET_ON; при ON — Permit_toStart=true |
+| `.../set/compressor` | ON/OFF | `compressorMqttPermit`; OFF — стоп компрессора и оттайки (если не HEATING — `Ottaika_STOP()`); вентиляция по `SET_ON` отдельно |
 | `.../set/mode` | heat / cool | modeHP = 1 / 2 |
 | `.../set/temperature` | число | T_goal, regulator.setpoint |
 | `.../set/damper_control` | OPEN / CLOSED | manual_damper_control, manual_damper_state; OPEN=ручной открыт, CLOSED=авто |
-| `.../set/defrost_control` | ON/OFF | ручное управление оттайкой: только при `modeHP==1` (heat); `ON` — старт `defrost_controller.start()` только если DefrostController в `HEATING` и выполняются `SET_ON && Permit_Ottaika && TypeHP==3 && FlagZashita_OK`; `OFF` — принудительный `defrost_controller.stop()` (останов) в `heat` |
+| `.../set/defrost_control` | ON/OFF | ручное управление оттайкой: только при `modeHP==1` (heat); `ON` — старт только если DefrostController в `HEATING`, `compressorMqttPermit` и `SET_ON && Permit_Ottaika && TypeHP==3 && FlagZashita_OK`; `OFF` — `Ottaika_STOP()` в `heat` |
 | `.../set/airflow_percent` | 0–100 | airflow_target_percent, updateAirflow() |
 | `.../set/airflow_diff` | -30…30 | airflow_supply_exhaust_diff |
 | `.../set/humidity_target_min` | 20–50 | humidity_target_min |
