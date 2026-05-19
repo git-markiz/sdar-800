@@ -21,7 +21,7 @@
 - NO-GO remediator:
   - `sprint-remediation-proxy`
 - Compile sanity:
-  - локальный `recup_124/compile.ps1` (Arduino CLI; FQBN с `PartitionScheme=huge_app`)
+  - локальный `recup_124/compile.ps1` (Arduino CLI + esp32:esp32)
   - **Arduino CLI в sandbox недоступен:** включить compile для агентов — см. `docs/AGENT_COMPILE_SETUP.md` (Command Allowlist)
 
 ## 2) Compile-sanity (Arduino CLI)
@@ -29,7 +29,7 @@
 Перед verification и после remediation обязательно:
 
 1. `cd recup_124`
-2. `.\compile.ps1` (или `arduino-cli compile -b esp32:esp32:esp32:PartitionScheme=huge_app .`)
+2. `.\compile.ps1` (или `arduino-cli compile -b esp32:esp32:esp32 .`)
 3. Если FAIL — передать вывод в `sprint-remediation-proxy` как blocking finding.
 4. Если агент сообщает «Arduino CLI недоступен» — добавить команду в Command Allowlist (см. `docs/AGENT_COMPILE_SETUP.md`).
 

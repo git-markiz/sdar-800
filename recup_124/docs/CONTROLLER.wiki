@@ -1,0 +1,158 @@
+= Контроллер управления ПВУ (прошивка recup_124) =
+
+Формат: '''MediaWiki''' (GitHub Wiki, MediaWiki, Gitea Wiki). Актуальность сверять с исходниками и [[../DOCS.md|DOCS.md]].
+
+'''Кратко:''' прошивка для '''ESP32''' (Arduino), управляющая приточно-вытяжной установкой с рекуператором и тепловым насосом. Нижний уровень исполнения и опрос датчиков — '''Arduino MEGA''' по '''UART'''; удалённое управление и телеметрия — '''MQTT''' (интеграция с Home Assistant), часть настроек — '''SD-карта''' и облачный сервер.
+
+== Назначение ==
+
+* Поддержание '''целевой температуры притока''' (<code>T_goal</code>) в режимах '''нагрева''' (<code>modeHP = 1</code>) и '''охлаждения''' (<code>modeHP = 2</code>).
+* Управление '''инверторным компрессором''' (частота <code>HZ1</code>, обратная связь <code>currentHz1</code> с MEGA).
+* Управление '''электронным расширительным вентилем (EEV)''' по перегреву (модуль <code>EEVController</code>).
+* Цикл '''оттайки наружного теплообменника''' (конечный автомат <code>DefrostController</code>).
+* '''Вентиляторы''' притока/вытяжки, '''реле''' (клапаны, ТЭНы, четырёхходовой и др.), '''воздухообмен''' и '''влажность''' (отдельные модули).
+* '''Защиты''' по датчикам и флагам аварий; возможность останова по неисправности.
+
+== Аппаратная схема ==
+
+{| class="wikitable"
+! Узел !! Роль
+|-
+| ESP32 || Алгоритмы, MQTT, WiFi, часть логики; формирование команд для MEGA
+|-
+| Arduino MEGA || Дискретные и аналоговые выходы, опрос датчиков, драйверы
+|-
+| Связь || Serial2, '''9600 бод'''; строки с полями через <code>;</code>, завершение <code>\n</code>
+|}
+
+== Программная архитектура ==
+
+Основные файлы:
+
+* <code>recup_124.ino</code> — точка входа: глобальное состояние, <code>setup()</code>, <code>loop()</code>, таймеры, связка регулятора компрессора с EEV и оттайкой.
+* <code>var.ino</code> — приём UART (<code>handleUart2</code>), отправка команд на MEGA (<code>sendRelaySet</code>, <code>sendComp1</code>, <code>sendERV</code> и др.), <code>workERV</code>, защиты, логика оттайки на уровне обвязки.
+* <code>eev_controller.h</code> / <code>eev_controller.cpp</code> — конечный автомат и PID по перегреву для EEV.
+* <code>DefrostController.h</code> — конечный автомат оттайки.
+* <code>ha_integration.ino</code>, <code>mqtt_config.*</code>, <code>ha_config.h</code> — MQTT и сущности для HA.
+* <code>airflow_system.ino</code>, <code>humidity_control.ino</code> — воздухообмен и влажность.
+* <code>communication.ino</code>, <code>local_config.ino</code> — WiFi, BLE, конфиги с SD и сервера.
+
+Поток данных (упрощённо):
+
+<pre>
+MEGA → ESP32: TempData, AnalogData, DigitalData, CompressorsData
+ESP32 → MEGA: RelaySet, erv, analogOUT, COMP1, digitalOut
+ESP32 ↔ облако/HA: MQTT (топики set/*, телеметрия)
+</pre>
+
+== Цикл управления (<code>loop</code>) ==
+
+Ключевые периоды (из проектной документации и кода):
+
+{| class="wikitable"
+! Интервал !! Назначение
+|-
+| '''166 ms''' || Очередь команд на MEGA (<code>co</code> 1…8): реле, цифровые выходы, аналоговые выходы, компрессор, регулятор температуры (частота), ERV и др.
+|-
+| '''1 s''' || <code>handleUart2()</code>, защиты, оттайка (<code>DefrostController::update</code>), <code>workERV()</code> (EEV)
+|-
+| '''100 ms''' || Логика старта/стопа по <code>SET_ON</code>
+|-
+| '''5 s''' || ТЭНы догрева, проверки реверса
+|-
+| '''6 s''' || Контроль WiFi
+|-
+| '''10 s''' || MQTT (<code>sendMQTTData</code>), <code>updateAirflow</code>, <code>updateHumidityCalculations</code>
+|}
+
+== Глобальное состояние (выборка) ==
+
+{| class="wikitable"
+! Переменная !! Смысл
+|-
+| <code>SET_ON</code> || Система включена (1) / выключена (0)
+|-
+| <code>T_goal</code> || Целевая температура притока, °C
+|-
+| <code>modeHP</code> || 1 — нагрев, 2 — охлаждение
+|-
+| <code>st0</code>…<code>st11</code> || Температуры с датчиков (назначение см. в DOCS/схеме оборудования)
+|-
+| <code>sR1</code>…<code>sR14</code> || Состояния реле
+|-
+| <code>fan_pr</code>, <code>fan_v</code> || Скорости вентиляторов, %
+|-
+| <code>currentHz1</code>, <code>HZ1</code> || Текущая и заданная частота компрессора
+|-
+| <code>Flag_OttaikaON</code> || Активна оттайка (синхронизация с EEV, вентиляторами, MQTT)
+|-
+| <code>flagZashita1/2/3</code> || Флаги защит
+|}
+
+== Подсистемы контроллера ==
+
+=== Регулятор компрессора (температура притока) ===
+
+* Используется '''GyverPID''' (<code>regulator</code>): на вход подаётся <code>st6</code> (приток), уставка — <code>T_goal</code>.
+* Расчёт <code>HZ1</code> выполняется в ветке цикла ~166 ms, когда разрешён старт (<code>startREG</code>) и EEV-контроллер не запрещает смену частоты (<code>eev_controller.isCompressorAllowedToChange(sensors)</code>).
+* Во время оттайки (<code>Flag_OttaikaON</code>) частоту задаёт '''DefrostController''' (маппинг <code>DefrostOutput.compressorSpeed</code> → <code>HZ1</code>), а не основной PID.
+* Дополнительно: разрешение по MQTT <code>compressorMqttPermit</code>, логика второго (асинхронного) компрессора через <code>sR7</code> при наличии <code>is_comp2</code>.
+
+=== Контроллер EEV (<code>EEVController</code>) ===
+
+* Цель: удерживать '''перегрев''' (разница температур испарителя, в т.ч. <code>T2 − T4</code> в терминах сенсоров) около адаптивной уставки.
+* Состояния: <code>IDLE</code> → <code>STARTUP</code> → <code>STABILIZING</code> → <code>RUNNING</code> (PID); возможны <code>ADAPTING</code>, <code>SAFETY_HOLD</code>, <code>DEFROST</code>, <code>FAULT</code>.
+* Раз в 1 с в <code>workERV()</code> заполняется структура <code>SensorData</code> из глобальных <code>st*</code>, <code>currentHz1</code>, режимов и флагов; вызывается <code>eev_controller.update(sensors, eev_control)</code>; при ненулевой коррекции — <code>sendERV()</code>.
+* В оттайке целевая позиция EEV может задаваться <code>DefrostController</code> через <code>dout.eevPosition</code>; EEV в состоянии <code>DEFROST</code> ведёт вентиль к этой цели.
+
+=== Контроллер оттайки (<code>DefrostController</code>) ===
+
+* Цепочка состояний: <code>HEATING</code> → <code>PRE_DEFROST</code> → <code>SWITCH_OVER</code> → <code>ACTIVE_DEFROST</code> → <code>DRAIN_BACK</code> → <code>POST_DEFROST_WAIT</code> → <code>HEATING</code>.
+* Вход: <code>DefrostInput</code> — <code>indoorCoilTemp</code> (<code>st6</code>), <code>outdoorCoilTemp</code> (<code>st4</code>), <code>isCompressorRunning</code>.
+* Выход: <code>DefrostOutput</code> — скорость «логическая» для компрессора, позиция EEV, четырёхходовой, вентиляторы внутри/снаружи, флаг <code>isDefrosting</code>.
+* Запуск: по условиям нагрева (например разница <code>T3−T2</code>) или по накопленному обмерзанию (<code>checkDefrostNeeded(st4)</code>), в рамках разрешений <code>Permit_Ottaika</code>, типа ТН и отсутствия блокирующих защит (см. код <code>loop</code>).
+* Пороги в заголовке: окончание активной оттайки при <code>outdoorCoilTemp</code> около '''12 °C'''; константа <code>FAN_START_TEMP</code> в коде '''30.0''' (в комментарии к полю указано иное — при аудите сверять с полевыми испытаниями).
+
+=== Вентиляция и влажность ===
+
+* <code>getSafeFanSpeed</code> ограничивает скорость с учётом режима, температур и <code>Flag_OttaikaON</code>.
+* <code>updateAirflow</code> задаёт <code>fan_pr</code>/<code>fan_v</code> с учётом целевого расхода, баланса приток/вытяжка и режима влажности.
+* Влажность: расчёты и команды через <code>humidity_control.ino</code> и обработчики MQTT.
+
+=== Защиты ===
+
+* Жёсткая / мягкая защита (<code>flagZashita1</code>, <code>flagZashita2</code>), отдельная ветка для асинхронного компрессора (<code>flagZashita3</code>), обрыв датчиков (<code>flagBreak</code>).
+* При срабатывании — откат частоты, останов, флаги останова по неисправности (<code>Flag_Stop_OnFault</code> и связанная логика в <code>var.ino</code> / <code>loop</code>).
+
+== Внешние интерфейсы ==
+
+=== MQTT / Home Assistant ===
+
+* Подписки на <code>set/power</code>, <code>set/mode</code>, <code>set/temperature</code>, жалюзи, воздухообмен, влажность и др. (см. <code>reconnectMQTT</code> / <code>mqttCallback</code>).
+* Публикация статусов: температура, вентиляторы, оттайка, EEV, заслонка, airflow, humidity.
+* Конфигурация брокера: структура <code>MQTTConfig</code>, файл на SD <code>mqtt_config.txt</code> (в DOCS указано, что автозагрузка с SD может быть отключена — проверять актуальный <code>setup</code>).
+
+=== UART-протокол с MEGA ===
+
+'''MEGA → ESP32 (примеры):'''
+
+* <code>AnalogData;AI1;…;Mega_heap</code>
+* <code>TempData;st0;…;st11</code>
+* <code>DigitalData;…</code>
+* <code>CompressorsData;currentHz1;…;setHz</code>
+
+'''ESP32 → MEGA (примеры):'''
+
+* <code>RelaySet;sR1;…;sR14</code>
+* <code>erv;step;</code>
+* <code>analogOUT;…</code>
+* <code>COMP1;HZ1;com_speed;</code>
+* <code>digitalOut;…</code>
+
+== Связанные материалы в репозитории ==
+
+* Подробный справочник: [[../DOCS.md|DOCS.md]] (каталог <code>recup_124</code>).
+* Сущности HA: <code>ha/pvu_devices.yaml</code>, <code>ha/pvu_automations.yaml</code>.
+
+----
+''При изменении кода сверяйте интервалы таймеров, пороги DefrostController и состав MQTT-топиков с актуальными исходниками.''
