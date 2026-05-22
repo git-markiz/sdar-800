@@ -45,6 +45,28 @@ void StopBLE() {
 
 
 
+//====================================================  Cust persist (MQTT → SD, как HTTP Set=Cust)
+
+static char lastCustOnSd[64] = "";
+
+/** Сохраняет SET_ON, T_goal, modeHP в /custom.txt (формат Cust;…). Пишет только при изменении. */
+void persistCustToSD() {
+  char line[48];
+  snprintf(line, sizeof(line), "Cust;%d;%d;%d;%d",
+           SET_ON ? 1 : 0, T_goal, modeHP, rekupMode);
+
+  if (strcmp(line, lastCustOnSd) == 0) {
+    return;
+  }
+
+  deleteFile(SD, "/custom.txt");
+  writeFile(SD, "/custom.txt", line);
+  strncpy(lastCustOnSd, line, sizeof(lastCustOnSd) - 1);
+  lastCustOnSd[sizeof(lastCustOnSd) - 1] = '\0';
+  Serial.print("persistCustToSD: ");
+  Serial.println(line);
+}
+
 //====================================================  ParseSet
 
 void ParseSet(char *Set_array) {
@@ -84,9 +106,14 @@ void ParseSet(char *Set_array) {
         SET_ON = data.getInt(1);
         T_goal = data.getInt(2); 
           regulator.setpoint = T_goal;
-        modeHP = data.getInt(3);        
+        modeHP = data.getInt(3);
+        if (amount >= 5) {
+          rekupMode = data.getInt(4);
+        }
 
         Conf_Cust = 1;
+        snprintf(lastCustOnSd, sizeof(lastCustOnSd), "Cust;%d;%d;%d;%d",
+                 SET_ON ? 1 : 0, T_goal, modeHP, rekupMode);
 
         Serial.print("SET_ON = "); Serial.println(SET_ON); 
         Serial.print("T_goal = "); Serial.println(T_goal); 

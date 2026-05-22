@@ -18,6 +18,11 @@ extern bool presence_detected;
 extern float eco_air_flow;
 extern bool manual_damper_control;
 extern bool manual_damper_state;
+/** Ручной EEV из HA: true — цель manual_eev_target, иначе таблица/PID. */
+extern bool manual_eev_control;
+extern int manual_eev_target;
+#define EEV_MANUAL_POS_MIN 0
+#define EEV_MANUAL_POS_MAX 250
 /** Разрешение компрессора по MQTT (топик set/compressor); не путать с фактическими оборотами. */
 extern bool compressorMqttPermit;
 
@@ -29,8 +34,10 @@ void sendTemperatureData();
 void sendFanData();
 void sendDefrostData();
 void sendEEVData();
+void sendEEVModeTelemetry();
 void sendDamperStatus();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
+void persistCustToSD();
 
 // Глобальные переменные для управления воздухообменом
 extern int airflow_target_percent;  // Целевой процент (0-100%)

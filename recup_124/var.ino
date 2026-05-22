@@ -359,6 +359,73 @@ String getStateName(SystemState state) {
     }
 }
 
+/** Табличное EEV для охлаждения (cool_table, оси X_ax_cool / Y_ax_cool). Без delay в loop. */
+void workERV_tableCool() {
+  int X_column;
+  int Y_row;
+  int setERV;
+
+  cool_N = 0;
+
+  if (st6 >= X_ax_cool[6]) {
+    X_column = 7;
+  } else {
+    for (int i = 0; i < 7; i++) {
+      if (st6 < X_ax_cool[i]) {
+        X_column = i;
+        break;
+      }
+    }
+  }
+
+  if (st4 >= Y_ax_cool[4]) {
+    Y_row = 5;
+  } else {
+    for (int i = 0; i < 5; i++) {
+      if (st4 < Y_ax_cool[i]) {
+        Y_row = i;
+        break;
+      }
+    }
+  }
+
+  int cool_row_N = X_column + Y_row * 8 + 1;
+  setERV = cool_table[cool_row_N];
+  cool_N = cool_row_N;
+
+  if (SET_ON == 0) {
+    setERV = 400;
+  }
+
+  int dERV = setERV - currentERV;
+  if (dERV != 0) {
+    sendERV(dERV);
+    currentERV += dERV;
+    Serial.print("EEV cool_table N=");
+    Serial.print(cool_N);
+    Serial.print(" pos=");
+    Serial.print(currentERV);
+    Serial.print(" st6=");
+    Serial.print(st6);
+    Serial.print(" st4=");
+    Serial.println(st4);
+  }
+}
+
+/** Ручной EEV из HA: одна команда sendERV(dERV) до цели 0–250, как workERV_tableCool. */
+void workERV_manual() {
+  int setERV = constrain(manual_eev_target, EEV_MANUAL_POS_MIN, EEV_MANUAL_POS_MAX);
+  int dERV = setERV - currentERV;
+  if (dERV != 0) {
+    sendERV(dERV);
+    currentERV += dERV;
+    Serial.print("EEV manual target=");
+    Serial.print(setERV);
+    Serial.print(" pos=");
+    Serial.println(currentERV);
+  }
+}
+
 void workERV() {
 
       static unsigned long lastEEVwork = 0;
@@ -366,6 +433,17 @@ void workERV() {
         return;
       }
       lastEEVwork = millis();
+
+      if (manual_eev_control && !Flag_OttaikaON) {
+        workERV_manual();
+        return;
+      }
+
+      if (modeHP == 2 && !Flag_OttaikaON) {
+        workERV_tableCool();
+        return;
+      }
+
       // === ИСПОЛЬЗУЕМ НОВЫЙ АДАПТИВНЫЙ КОНТРОЛЛЕР EEV ===
                   
       // 1. Подготавливаем данные датчиков
@@ -418,9 +496,9 @@ void workERV() {
           //             "°C, correction=" + String(eev_control.eev_correction) +
           //             ", position=" + String(currentERV));
       } else {  // Стабильная работа
-          Serial.println("🎛️ EEV: Стабильно. Состояние: " + getStateName( eev_controller.getState() ) );
-          Serial.println("SH=" + String(st2-st4, 1) + 
-                  "°C, цель=" + String(adaptive_target_sh, 1) + "°C");
+          // Serial.println("🎛️ EEV: Стабильно. Состояние: " + getStateName( eev_controller.getState() ) );
+          // Serial.println("SH=" + String(st2-st4, 1) + 
+                  // "°C, цель=" + String(adaptive_target_sh, 1) + "°C");
       }
 
 }

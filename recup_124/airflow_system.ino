@@ -6,7 +6,7 @@
 // Глобальные переменные для управления воздухообменом
 int airflow_target_percent = 45;  // Целевой процент (0-100%)
 int airflow_supply_exhaust_diff = 0;  // Разница между притоком и вытяжкой
-bool airflow_auto_balance = true;  // Авто балансировка включена по умолчанию
+bool airflow_auto_balance = false;  // Авто пока заглушка (calculateAutoBalance=0); баланс — set/airflow_diff
 
 // Функция для получения безопасной скорости вентилятора
 int getSafeFanSpeed(int desired_speed) {
@@ -30,21 +30,22 @@ int getSafeFanSpeed(int desired_speed) {
     return constrain(desired_speed, min_speed, 100);
 }
 
+// Распределение diff между притоком и вытяжкой: fan_pr - fan_v == diff
+static void applyAirflowBalance(int safe_speed, int diff) {
+    int supply_add = (diff + 1) / 2;
+    int exhaust_sub = diff - supply_add;
+    fan_pr = constrain(safe_speed + supply_add, 0, 100);
+    fan_v = constrain(safe_speed - exhaust_sub, 0, 100);
+}
+
 // Главная функция обновления скоростей вентиляторов
 void updateAirflow() {
     int target_airflow = (humidity_mode == HUMIDITY_AUTO && humidity_data_valid) ?
                          calculateAirflowForHumidity() : airflow_target_percent;
     
     int safe_speed = getSafeFanSpeed(target_airflow);
-    
-    if (airflow_auto_balance) {
-        int diff = calculateAutoBalance();
-        fan_pr = constrain(safe_speed + diff, 0, 100);
-        fan_v = constrain(safe_speed - diff, 0, 100);
-    } else {
-        fan_pr = constrain(safe_speed + airflow_supply_exhaust_diff, 0, 100);
-        fan_v = constrain(safe_speed - airflow_supply_exhaust_diff, 0, 100);
-    }
+    int diff = airflow_auto_balance ? calculateAutoBalance() : airflow_supply_exhaust_diff;
+    applyAirflowBalance(safe_speed, diff);
 }
 
 // Автоматическая балансировка на основе разницы давлений
@@ -81,7 +82,8 @@ void sendAirflowData(float real_flow) {
     mqttClient.publish((base + "airflow/supply_speed").c_str(), String(fan_pr).c_str());
     mqttClient.publish((base + "airflow/exhaust_speed").c_str(), String(fan_v).c_str());
     mqttClient.publish((base + "airflow/speed_difference").c_str(), String(fan_pr - fan_v).c_str());
-    // mqttClient.publish((base + "airflow/auto_balance").c_str(), String(airflow_auto_balance ? "ON" : "OFF"));
+    mqttClient.publish((base + "airflow/balance_diff").c_str(), String(airflow_supply_exhaust_diff).c_str());
+    mqttClient.publish((base + "airflow/auto_balance").c_str(), airflow_auto_balance ? "ON" : "OFF");
    //  для совместимости                //    
     mqttClient.publish((base + "fans/supply/speed").c_str(), String(fan_pr).c_str());
     mqttClient.publish((base + "fans/exhaust/speed").c_str(), String(fan_v).c_str());
@@ -96,17 +98,20 @@ void handleAirflowCommands(String topicStr, String message) {
         int percent = message.toInt();
         percent = constrain(percent, 0, 100);
         airflow_target_percent = percent;
-        
+
         updateAirflow();
-        
+        sendAirflowData(calculateRealAirflow());
+
     } else if (topicStr.endsWith("set/airflow_diff")) {
-        // Ручная балансировка
+        // Баланс = fan_pr - fan_v (%); при diff=10 приток +5, вытяжка -5 от базы
         int diff = message.toInt();
         diff = constrain(diff, -30, 30);
         airflow_supply_exhaust_diff = diff;
-        
+        airflow_auto_balance = false;
+
         updateAirflow();
-        
+        sendAirflowData(calculateRealAirflow());
+
     } else if (topicStr.endsWith("set/airflow_auto_balance")) {
         // Вкл/выкл авто балансировки
         airflow_auto_balance = (message == "ON");

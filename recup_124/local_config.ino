@@ -5,7 +5,8 @@ void local_config () {
 //  User Parameters section ----------------------
   SET_ON = 1;
   T_goal = 33;  
-  modeHP = 1;   // 1-heat  2-cool 
+  modeHP = 1;   // 1-heat  2-cool
+  rekupMode = 1;  // 5-е поле Cust на SD (legacy HTTP)
 
 //  ENG_soft Parameters section ----------------------
   Timer_to_server = 10;   //  периодичность связи с сервером

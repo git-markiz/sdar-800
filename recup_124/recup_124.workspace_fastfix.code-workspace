@@ -1,0 +1,11 @@
+{
+	"folders": [
+		{
+			"path": "."
+		},
+		{
+			"path": "../sdcard_files"
+		}
+	],
+	"settings": {}
+}

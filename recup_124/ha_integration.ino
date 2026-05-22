@@ -9,6 +9,8 @@ bool presence_detected = true;
 float eco_air_flow = 300.0;
 bool manual_damper_control = false;
 bool manual_damper_state = false;
+bool manual_eev_control = false;
+int manual_eev_target = 0;
 
 void initMQTT() {
   // Используем настройки из mqttConfig
@@ -50,10 +52,13 @@ void reconnectMQTT() {
       mqttClient.subscribe((base + "set/custom_exhaust_speed").c_str());
       mqttClient.subscribe((base + "set/eco_mode").c_str());
       mqttClient.subscribe((base + "set/damper_control").c_str());
+      mqttClient.subscribe((base + "set/eev_control").c_str());
+      mqttClient.subscribe((base + "set/eev_position").c_str());
       // Manual defrost control: switch ON/OFF => START/STOP FSM (heat-only policy)
       mqttClient.subscribe((base + "set/defrost_control").c_str());
       mqttClient.subscribe((base + "set/airflow_percent").c_str());
       mqttClient.subscribe((base + "set/airflow_diff").c_str());
+      mqttClient.subscribe((base + "set/airflow_auto_balance").c_str());
       mqttClient.subscribe((base + "set/humidity_target_max").c_str());
       mqttClient.subscribe((base + "set/humidity_target_min").c_str());
       mqttClient.subscribe((base + "set/humidity_mode").c_str());
@@ -86,7 +91,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   if (topicStr.endsWith("set/power")) {
     SET_ON = (message == "ON");
     if (SET_ON) Permit_toStart = true;
-    
+    persistCustToSD();
+
   } else if (topicStr.endsWith("set/compressor")) {
     // ON/OFF как set/power: разрешение контура компрессора; вентиляция по SET_ON отдельно.
     if (message == "ON") {
@@ -99,13 +105,20 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     }
 
   } else if (topicStr.endsWith("set/mode")) {
-    if (message == "heat") modeHP = 1;
-    else if (message == "cool") modeHP = 2;
-    
+    if (message == "heat") {
+      modeHP = 1;
+      regulator.setDirection(NORMAL);
+    } else if (message == "cool") {
+      modeHP = 2;
+      regulator.setDirection(REVERSE);
+    }
+    persistCustToSD();
+
   } else if (topicStr.endsWith("set/temperature")) {
     T_goal = message.toInt();
     regulator.setpoint = T_goal;
-    
+    persistCustToSD();
+
   } else if (topicStr.endsWith("set/defrost_control")) {
     // Manual defrost control via HA:
     // - heat-only: ignore in non-heating mode
@@ -149,6 +162,16 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       manual_damper_control = false;
     }
     sendDamperStatus();
+  } else if (topicStr.endsWith("set/eev_control")) {
+    if (message == "MANUAL") {
+      manual_eev_control = true;
+    } else if (message == "AUTO") {
+      manual_eev_control = false;
+    }
+    sendEEVModeTelemetry();
+  } else if (topicStr.endsWith("set/eev_position")) {
+    manual_eev_target = constrain(message.toInt(), EEV_MANUAL_POS_MIN, EEV_MANUAL_POS_MAX);
+    sendEEVModeTelemetry();
   } else if (topicStr.endsWith("set/airflow_mode") || 
           topicStr.endsWith("set/airflow_percent") ||
           topicStr.endsWith("set/airflow_diff") ||
@@ -245,10 +268,19 @@ void sendDefrostData() {
   mqttClient.publish((base_topic + "defrost/eev_target").c_str(), String(eev_controller.getDefrostTargetPosition()).c_str());
 }
 
+void sendEEVModeTelemetry() {
+  if (!mqttClient.connected()) return;
+  String base = String(mqttConfig.base_topic);
+  mqttClient.publish((base + "eev/mode").c_str(), manual_eev_control ? "MANUAL" : "AUTO");
+  int target_pub = manual_eev_control ? manual_eev_target : currentERV;
+  mqttClient.publish((base + "eev/target").c_str(), String(target_pub).c_str());
+}
+
 void sendEEVData() {
     String base_topic = String(mqttConfig.base_topic);
     mqttClient.publish((base_topic + "eev/position").c_str(), String(currentERV).c_str());
-    
+    sendEEVModeTelemetry();
+
     // === НОВЫЕ ПАРАМЕТРЫ ДЛЯ МОНИТОРИНГА ===
     float KP = st2 - st4;
     mqttClient.publish((base_topic + "eev/superheat").c_str(), String(KP).c_str());

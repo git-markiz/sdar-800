@@ -1,3 +1,31 @@
+# Agent orchestration status
+
+## Ad-hoc: Cool + Cust persist + table EEV (2026-05-20)
+
+### Sprint Brief
+
+- **Track B:** MQTT `set/power`, `set/mode`, `set/temperature` → `/custom.txt` (`persistCustToSD`).
+- **Track A:** `modeHP==2 && ERV_mode==1` → `workERV_tableCool()` по `cool_table`, оси `X_ax_cool`/`Y_ax_cool`.
+- PID Direction обновляется при MQTT `set/mode`.
+
+### Gate C — compile
+
+- **PASS (2026-05-20):** `compile.ps1`, FQBN `esp32:esp32:esp32:PartitionScheme=huge_app`.
+
+### Gate Decision
+
+- **Track B:** Go (поле: запись SD, смена режима подтверждены).
+- **Track A:** remediation применён — `workERV()`: `modeHP==2 && !Flag_OttaikaON` → `workERV_tableCool` (без `ERV_mode`, без `forceState`). Повторная проверка на объекте.
+- Отчёты: `docs/SPRINT_COOL_CR.md`, `docs/COOLING_MODE_ANALYSIS.md`.
+
+### Ad-hoc: Ручной EEV MQTT (2026-05-20)
+
+- `manual_eev_control` / `manual_eev_target` (0–250); `workERV_manual()` приоритет над cool/PID; не при `Flag_OttaikaON`.
+- MQTT: `set/eev_control`, `set/eev_position`; телеметрия `eev/mode`, `eev/target`.
+- **compile:** PASS; док: `docs/HA_EEV_MANUAL.md`.
+
+---
+
 # Agent orchestration status — ad-hoc: MQTT компрессор отдельно от вентиляции
 
 ## Sprint Brief (зафиксировано)
