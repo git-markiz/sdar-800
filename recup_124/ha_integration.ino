@@ -67,7 +67,9 @@ void reconnectMQTT() {
       mqttClient.subscribe((base + "sensors/temperature/inside").c_str());
       mqttClient.subscribe((base + "sensors/humidity/outside").c_str());
       mqttClient.subscribe((base + "sensors/temperature/outside").c_str());
-      
+      mqttClient.subscribe((base + "set/firmware_update").c_str());
+
+      publishOtaState("idle");
       Serial.println("✅ MQTT subscriptions set");
       first_connect = false;
     }
@@ -172,6 +174,8 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   } else if (topicStr.endsWith("set/eev_position")) {
     manual_eev_target = constrain(message.toInt(), EEV_MANUAL_POS_MIN, EEV_MANUAL_POS_MAX);
     sendEEVModeTelemetry();
+  } else if (topicStr.endsWith("set/firmware_update")) {
+    handleFirmwareUpdateCommand(message);
   } else if (topicStr.endsWith("set/airflow_mode") || 
           topicStr.endsWith("set/airflow_percent") ||
           topicStr.endsWith("set/airflow_diff") ||
@@ -227,6 +231,7 @@ void sendMQTTData() {
   sendDamperStatus();
   sendAirflowData(calculateRealAirflow());
   sendHumidityData();
+  publishFirmwareVersion();
 }
 
 void sendTemperatureData() {

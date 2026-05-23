@@ -18,6 +18,14 @@
 - **Track A:** remediation применён — `workERV()`: `modeHP==2 && !Flag_OttaikaON` → `workERV_tableCool` (без `ERV_mode`, без `forceState`). Повторная проверка на объекте.
 - Отчёты: `docs/SPRINT_COOL_CR.md`, `docs/COOLING_MODE_ANALYSIS.md`.
 
+### Ad-hoc: OTA через HA (2026-05-20)
+
+- `ota_update.ino`: `UpdateSoftFromUrl`, `canStartOta`, MQTT `set/firmware_update`, `firmware/version`, `system/ota_*`
+- SD: `ota_url`, `ota_enabled` в `mqtt_config.txt`; пример `docs/mqtt_config.example.txt`
+- HA: кнопка + sensors в `ha/pvu_devices.yaml`; runbook `docs/OTA_RELEASE_RUNBOOK.md`
+- **compile:** PASS; версия `rEcup_124.4(ota-ha)`
+- **Gate поле:** pending — один цикл OTA с HA `/local/` на стенде (чеклист в runbook)
+
 ### Ad-hoc: Ручной EEV MQTT (2026-05-20)
 
 - `manual_eev_control` / `manual_eev_target` (0–250); `workERV_manual()` приоритет над cool/PID; не при `Flag_OttaikaON`.

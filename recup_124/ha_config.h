@@ -8,7 +8,8 @@
 // Используем настройки из структуры
 #define HA_MQTT_ENABLED mqttConfig.enabled
 
-const bool OTA_UPDATES_ENABLED = false; // Отключаем авто-обновления
+/** Legacy .kz OTA; основной канал — mqttConfig.ota_enabled + HA. */
+const bool OTA_LEGACY_KZ_ENABLED = false;
 
 // Глобальные переменные для HA
 extern WiFiClient espClient;
@@ -38,6 +39,15 @@ void sendEEVModeTelemetry();
 void sendDamperStatus();
 void mqttCallback(char* topic, byte* payload, unsigned int length);
 void persistCustToSD();
+
+bool canStartOta(String& reason);
+void publishOtaState(const char* state);
+void publishOtaProgress(int percent);
+void publishOtaError(const char* msg);
+void publishFirmwareVersion();
+bool UpdateSoftFromUrl(const char* url);
+void handleFirmwareUpdateCommand(const String& message);
+void progressCallBack(size_t currSize, size_t totalSize);
 
 // Глобальные переменные для управления воздухообменом
 extern int airflow_target_percent;  // Целевой процент (0-100%)

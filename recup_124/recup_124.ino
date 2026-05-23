@@ -6,7 +6,7 @@
 
 String Server = "http://heat-pump.kz/SYSTEM";
 
-String version = "rEcup_124.3(ai)";
+String version = "rEcup_124.4(ota-ha)";
 String Start_greeting = "Starting Sundue " + version;
 
 

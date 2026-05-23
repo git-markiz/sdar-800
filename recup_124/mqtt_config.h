@@ -12,6 +12,8 @@ struct MQTTConfig {
     char password[32] = "gz9-fYT";
     char base_topic[32] = "sundue/sdar-800/";
     bool enabled = true;
+    char ota_url[128] = "";
+    bool ota_enabled = false;
 };
 
 // mqtt_server=homeassistant.local
@@ -20,6 +22,8 @@ struct MQTTConfig {
 // mqtt_password=gz9-fYT
 // base_topic=sundue/sdar-800/
 // mqtt_enabled=1
+// ota_url=http://192.168.1.65:8123/local/recup_124.ino.bin
+// ota_enabled=1
 
 extern MQTTConfig mqttConfig;
 bool loadMQTTConfig();

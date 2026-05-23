@@ -43,6 +43,13 @@ bool loadMQTTConfig() {
         else if (line.startsWith("mqtt_enabled=")) {
             mqttConfig.enabled = (line.substring(13).toInt() == 1);
         }
+        else if (line.startsWith("ota_url=")) {
+            String value = line.substring(8);
+            value.toCharArray(mqttConfig.ota_url, sizeof(mqttConfig.ota_url));
+        }
+        else if (line.startsWith("ota_enabled=")) {
+            mqttConfig.ota_enabled = (line.substring(12).toInt() == 1);
+        }
     }
     
     file.close();

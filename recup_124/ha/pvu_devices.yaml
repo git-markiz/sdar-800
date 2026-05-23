@@ -37,6 +37,16 @@ mqtt:
       device:
         identifiers: ["sundue_sdar800"]
 
+  button:
+    - name: "Обновить прошивку ESP"
+      unique_id: "sundue_firmware_update_btn"
+      command_topic: "sundue/sdar-800/set/firmware_update"
+      payload_press: "START"
+      device_class: "update"
+      icon: "mdi:update"
+      device:
+        identifiers: ["sundue_sdar800"]
+
   # Управление воздухообменом
   number:
     - name: "ПВУ Воздухообмен"
@@ -367,6 +377,35 @@ mqtt:
       unit_of_measurement: "°C"
       device_class: "temperature"
       icon: "mdi:gauge-high"
+      device:
+        identifiers: ["sundue_sdar800"]
+
+    - name: "Версия прошивки ESP"
+      unique_id: "sundue_firmware_version_20"
+      state_topic: "sundue/sdar-800/firmware/version"
+      icon: "mdi:chip"
+      device:
+        identifiers: ["sundue_sdar800"]
+
+    - name: "OTA состояние"
+      unique_id: "sundue_ota_state_20"
+      state_topic: "sundue/sdar-800/system/ota_state"
+      icon: "mdi:update"
+      device:
+        identifiers: ["sundue_sdar800"]
+
+    - name: "OTA прогресс"
+      unique_id: "sundue_ota_progress_20"
+      state_topic: "sundue/sdar-800/system/ota_progress"
+      unit_of_measurement: "%"
+      icon: "mdi:progress-download"
+      device:
+        identifiers: ["sundue_sdar800"]
+
+    - name: "OTA ошибка"
+      unique_id: "sundue_ota_error_20"
+      state_topic: "sundue/sdar-800/system/ota_error"
+      icon: "mdi:alert-circle"
       device:
         identifiers: ["sundue_sdar800"]
 
